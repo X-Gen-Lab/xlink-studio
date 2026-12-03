@@ -4,6 +4,7 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <openssl/evp.h>
 #include <set>
 #include <stdexcept>
 #include <xlink/transport_budget.h>
@@ -18,6 +19,15 @@ static uint64_t bounded(const Json& j, uint64_t max) {
     auto n = j.get<uint64_t>();
     require(n <= max, "integer outside range");
     return n;
+}
+std::string content_digest(const Json& document) {
+    auto canonical = document.dump();
+    std::array<unsigned char, EVP_MAX_MD_SIZE> out{};
+    unsigned len = 0;
+    if (EVP_Digest(canonical.data(), canonical.size(), out.data(), &len, EVP_sha256(), nullptr) !=
+        1)
+        throw std::runtime_error("could not calculate deployment digest");
+    return hex(out.data(), len);
 }
 Json read_json(const Path& p) {
     if (std::filesystem::file_size(p) > 1024 * 1024)
@@ -73,6 +83,7 @@ Deployment Deployment::parse(const Json& j) {
             }
             v.fields.push_back(std::move(f));
         }
+        v.digest = content_digest(s);
         d.schemas.push_back(std::move(v));
     }
     std::set<uint32_t> ids, channels;
@@ -80,6 +91,12 @@ Deployment Deployment::parse(const Json& j) {
         Flow f;
         f.id = bounded(item.at("id"), UINT32_MAX);
         f.can = bounded(item.at("can_id"), 0x1fffffff);
+        if (item.contains("requires")) {
+            const auto& requirements = item.at("requires");
+            require(requirements.is_array(), "expected requirements list");
+            for (auto& entry : requirements)
+                require(entry == "trusted-link", "unsupported M3 requirement");
+        }
         f.mode = item.at("mode");
         f.kind = item.at("kind");
         f.schema = bounded(item.at("schema"), 65535);
@@ -92,6 +109,12 @@ Deployment Deployment::parse(const Json& j) {
         require(f.mode == "compact" || f.mode == "classic" || f.mode == "fd", "unknown binding");
         require(f.kind == "SAMPLE" || f.kind == "REQUEST" || f.kind == "RESPONSE",
                 "unsupported M3 kind");
+        if (item.contains("schema_sha256")) {
+            auto s = d.schema(f);
+            if (s)
+                require(s->digest == item.at("schema_sha256").get<std::string>(),
+                        "schema fingerprint mismatch");
+        }
         if (f.mode == "compact") {
             require(f.kind == "SAMPLE" && f.schema == 1, "unsupported Compact contract");
             if (auto s = d.schema(f)) {
@@ -100,6 +123,15 @@ Deployment Deployment::parse(const Json& j) {
                             s->fields[1].offset == 2,
                         "Compact velocity requires two i16 values");
             }
+        }
+        for (const auto& other : d.flows) {
+            if ((f.mode == "compact" || other.mode == "compact") &&
+                ((f.can ^ other.can) & 0x03ffffffU) == 0)
+                throw std::invalid_argument("Compact mapping key conflicts across priorities");
+            for (auto a : {other.source, other.destination})
+                for (auto b : {f.source, f.destination})
+                    require(a.node != b.node || a.generation == b.generation,
+                            "inconsistent node generation");
         }
         d.flows.push_back(f);
     }
@@ -157,9 +189,27 @@ std::string status_name(int n) {
     return n >= 0 && n < 13 ? names[n] : "unknown";
 }
 Json Observation::json() const {
-    return {{"record", raw.id},   {"time_us", raw.us}, {"can_id", raw.can},
-            {"flags", raw.flags}, {"dlc", raw.dlc},    {"data", hex(raw.data.data(), raw.size)},
-            {"lost", raw.lost},   {"state", state},    {"detail", detail}};
+    auto data = raw.bytes();
+    Json result = {
+        {"record", raw.id},   {"time_us", raw.us}, {"can_id", raw.can},
+        {"flags", raw.flags}, {"dlc", raw.dlc},    {"data", hex(data.data(), data.size())},
+        {"lost", raw.lost},   {"state", state},    {"detail", detail}};
+    if (auto packet = std::get_if<Datagram>(&raw.media)) {
+        result["media"] = "datagram";
+        result["sender"] = packet->sender;
+        result["port"] = packet->port;
+    } else if (std::holds_alternative<StreamChunk>(raw.media))
+        result["media"] = "byte-stream";
+    else
+        result["media"] = "can";
+    if (raw.media.index()) {
+        result.erase("can_id");
+        result.erase("dlc");
+    }
+    result["direction"] = raw.flags & LocalTx     ? "local-submit"
+                          : raw.flags & LocalEcho ? "local-echo"
+                                                  : "input";
+    return result;
 }
 Json budget(const Json& j) {
     auto u32 = [](const Json& v) { return uint32_t(bounded(v, UINT32_MAX)); };

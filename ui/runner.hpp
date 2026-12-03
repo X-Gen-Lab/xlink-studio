@@ -1,5 +1,5 @@
 #pragma once
-#include "studio/host.hpp"
+#include "studio/providers.hpp"
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -110,10 +110,9 @@ class Runner {
                                                          : "已恢复完整记录块 · 会话末尾不完整";
                 } else if (source == "virtual")
                     simulate(deployment, simulation, submit);
-#ifdef STUDIO_SOCKETCAN
                 else
-                    listen_can(source, 0, submit, [&] { return stop.stop_requested(); });
-#endif
+                    acquire(source, 0, submit, [&] { return stop.stop_requested(); });
+
                 if (writer)
                     writer->finish();
             } catch (const std::exception& e) {

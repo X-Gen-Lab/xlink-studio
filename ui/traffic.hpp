@@ -37,13 +37,19 @@ class Traffic : public QAbstractTableModel {
         case 1:
             return QString::number(double(o.raw.us) / 1e6, 'f', 6);
         case 2:
+            if (o.raw.media.index())
+                return {};
             return QString("%1").arg(o.raw.can, 8, 16, QChar('0')).toUpper();
         case 3:
+            if (o.raw.media.index())
+                return {};
             return o.raw.dlc;
         case 4:
             return qs(o.state);
-        default:
-            return qs(hex(o.raw.data.data(), o.raw.size)).toUpper();
+        default: {
+            auto bytes = o.raw.bytes();
+            return qs(hex(bytes.data(), std::min<size_t>(bytes.size(), 64))).toUpper();
+        }
         }
     }
     void clear() {
@@ -84,15 +90,17 @@ class Scope : public QWidget {
     };
     std::deque<Point> points_;
     std::string name_, unit_;
+    uint32_t flow_{};
 
   public:
-    void select(std::string name) {
+    void select(uint32_t flow, std::string name) {
+        flow_ = flow;
         name_ = std::move(name);
         points_.clear();
         update();
     }
     void append(const Observation& o) {
-        if (!o.detail.contains("fields"))
+        if (!o.detail.contains("fields") || o.detail.at("flow") != flow_)
             return;
         for (auto& f : o.detail["fields"])
             if (f.at("name") == name_) {
@@ -120,7 +128,7 @@ class Scope : public QWidget {
             p.drawLine(plot.left(), y, plot.right(), y);
         }
         p.setPen(QColor("#cadde6"));
-        p.drawText(12, 21, qs(name_ + "  " + unit_));
+        p.drawText(12, 21, qs(std::to_string(flow_) + "  /  " + name_ + "  " + unit_));
         if (points_.empty()) {
             p.drawText(plot, Qt::AlignCenter, "等待采样");
             return;

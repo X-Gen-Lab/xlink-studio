@@ -6,7 +6,9 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <span>
 #include <string>
+#include <variant>
 #include <vector>
 namespace studio {
 using Json = nlohmann::json;
@@ -21,7 +23,16 @@ enum FrameFlag : uint16_t {
     ESI = 32,
     LocalTx = 64,
     Gap = 128,
-    Tick = 256
+    Tick = 256,
+    LocalEcho = 512
+};
+struct StreamChunk {
+    Bytes bytes;
+};
+struct Datagram {
+    Bytes bytes;
+    std::string sender;
+    uint16_t port{};
 };
 struct Frame {
     uint64_t id{}, us{};
@@ -29,6 +40,14 @@ struct Frame {
     uint16_t flags{Extended};
     uint8_t dlc{}, size{};
     std::array<uint8_t, 64> data{};
+    std::variant<std::monostate, StreamChunk, Datagram> media;
+    std::span<const uint8_t> bytes() const {
+        if (auto s = std::get_if<StreamChunk>(&media))
+            return s->bytes;
+        if (auto d = std::get_if<Datagram>(&media))
+            return d->bytes;
+        return {data.data(), size};
+    }
 };
 struct Address {
     uint16_t node{}, endpoint{};
@@ -43,6 +62,7 @@ struct Schema {
     uint16_t id{}, version{}, size{};
     std::string name;
     std::vector<Field> fields;
+    std::string digest;
 };
 struct Flow {
     uint32_t id{}, can{};
@@ -62,6 +82,7 @@ struct Deployment {
     static Deployment example();
     static Deployment load(const Path&);
 };
+std::string content_digest(const Json&);
 Json read_json(const Path&);
 std::string hex(const uint8_t*, size_t);
 Bytes unhex(const std::string&);
@@ -98,6 +119,7 @@ struct CaptureInfo {
     uint64_t frames{}, blocks{}, gaps{};
     bool complete{};
 };
+CaptureInfo export_pcapng(const Path&, std::ostream&);
 class Recorder {
   public:
     Recorder(const Path&, const Deployment&, std::string source);

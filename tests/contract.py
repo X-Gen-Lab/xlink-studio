@@ -1,8 +1,10 @@
 """Exercise normal CLI entry points against known bytes and damaged captures."""
 import copy
+from contextlib import closing
 import json
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -68,7 +70,7 @@ class Contracts(unittest.TestCase):
         replay,summary=self.run_cli("replay","--session",folder)
         self.assertEqual(replay,live)
         self.assertTrue(json.loads(summary)["complete"])
-        with sqlite3.connect(folder/"index.sqlite") as db:
+        with closing(sqlite3.connect(folder/"index.sqlite")) as db:
             self.assertEqual(db.execute("select sum(count) from blocks").fetchone()[0],602)
         self.run_cli("simulate","--capture",folder,code=2)
         data=(folder/"frames.xcap").read_bytes()
@@ -102,6 +104,35 @@ class Contracts(unittest.TestCase):
             rows,_=self.run_cli("simulate","--project",self.save(j))
             self.assertEqual(rows[-1]["detail"]["transaction_id"],1)
             self.assertEqual(rows[-1]["detail"]["kind"],kind)
+    def test_multiflow_namespace_and_protection(self):
+        row=copy.deepcopy(self.project["flows"][0])
+        row.update(id=70002,can_id=row["can_id"]+1)
+        self.project["flows"].append(row)
+        rows,_=self.run_cli("simulate","--project",self.save(self.project),"--count","2")
+        self.assertEqual([o["detail"]["flow"] for o in rows],[70001,70002,70001,70002])
+        row["can_id"]=self.project["flows"][0]["can_id"] ^ (1<<26)
+        self.run_cli("validate","--project",self.save(self.project),code=2)
+        row["can_id"] += 1
+        row["requires"]=["end-to-end-authentication"]
+        self.run_cli("validate","--project",self.save(self.project),code=2)
+    def test_capture_schema_integrity_and_pcapng(self):
+        folder=self.dir/"sample.xcap"
+        self.run_cli("simulate","--capture",folder)
+        data=subprocess.check_output([CLI,"pcapng","--session",folder])
+        groups={}
+        while data:
+            kind,n=struct.unpack_from("<II",data)
+            self.assertEqual(n,struct.unpack_from("<I",data,n-4)[0])
+            groups[kind]=data[8:n-4]
+            data=data[n:]
+        self.assertEqual(struct.unpack_from("<H",groups[1])[0],227)
+        self.assertEqual(groups[6][20:24],bytes.fromhex("88000123"))
+        self.assertEqual(groups[6][28:36],bytes.fromhex("0403020185ff2d00"))
+        manifest=folder/"manifest.json"
+        snap=json.loads(manifest.read_text())
+        snap["deployment"]["revision"]="changed"
+        manifest.write_text(json.dumps(snap))
+        self.assertIn("digest mismatch",self.run_cli("replay","--session",folder,code=2)[1])
     def test_reject_implicit_send(self):
         _,err=self.run_cli("send","--interface","vcan0","--can-id","1","--data","00",code=2)
         self.assertIn("--participant",err)

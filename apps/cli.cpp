@@ -1,7 +1,14 @@
-#include "studio/host.hpp"
+#include "studio/providers.hpp"
+#ifdef STUDIO_QT_IO
+#include <QCoreApplication>
+#endif
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <set>
 using namespace studio;
 namespace {
@@ -48,21 +55,47 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli budget --input FILE
   xlink-cli listen --interface NAME [--project FILE] [--seconds N] [--capture NEW_DIR] [--summary]
   xlink-cli send --participant --interface NAME --can-id EXTENDED_ID --data HEX [--fd]
+  xlink-cli pcapng --session DIR > capture.pcapng
+  xlink-cli providers
   xlink-cli example
 )";
 } // namespace
 int main(int argc, char** argv) {
     try {
+#ifdef STUDIO_QT_IO
+        QCoreApplication app(argc, argv);
+#endif
         if (argc < 2 || std::string(argv[1]) == "--help") {
             std::cout << help;
             return 0;
         }
         std::string cmd = argv[1];
         auto args = options(argc, argv);
+        if (cmd == "providers") {
+            args.done();
+            Json result = Json::array();
+            for (auto& p : providers())
+                result.push_back({{"name", p.name},
+                                  {"geometry", p.geometry},
+                                  {"can_fd", p.can_fd},
+                                  {"raw_send", p.raw_send},
+                                  {"hardware_timestamp", p.hardware_timestamp},
+                                  {"hardware_listen_only_confirmed", p.confirmed_listen_only}});
+            std::cout << result.dump() << "\n";
+            return 0;
+        }
         if (cmd == "example") {
             args.done();
             std::cout << Deployment::example().document.dump(2) << "\n";
             return 0;
+        }
+        if (cmd == "pcapng") {
+            auto dir = args.take("--session");
+            args.done();
+#ifdef _WIN32
+            _setmode(_fileno(stdout), _O_BINARY);
+#endif
+            return export_pcapng(dir, std::cout).complete ? 0 : 3;
         }
         if (cmd == "budget") {
             auto path = args.take("--input");
@@ -177,11 +210,7 @@ int main(int argc, char** argv) {
         if (cmd == "simulate")
             simulate(d, cfg, emit);
         else {
-#ifdef STUDIO_SOCKETCAN
-            listen_can(iface, seconds, emit, [] { return false; });
-#else
-            throw std::runtime_error("SocketCAN is unavailable on this platform");
-#endif
+            acquire(iface, seconds, emit, [] { return false; });
         }
         if (rec)
             rec->finish();

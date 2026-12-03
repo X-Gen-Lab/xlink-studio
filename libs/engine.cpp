@@ -50,6 +50,7 @@ struct Decoder {
             j["requester_generation"] = m->rpc->requester_generation;
         }
         j["schema"] = d.peer.schema.name;
+        j["schema_sha256"] = d.peer.schema.digest;
         j["fields"] = Json::array();
         j["source_records"] = Json::array();
         for (auto& [offset, ref] : d.spans)
@@ -183,6 +184,10 @@ Observation Engine::ingest(const Frame& f) {
         throw std::invalid_argument("invalid frame or time");
     state_->now = f.us;
     Observation o{f, "unmapped"};
+    if (f.media.index()) {
+        o.state = std::holds_alternative<Datagram>(f.media) ? "raw_datagram" : "raw_bytes";
+        return o;
+    }
     if (f.flags & Gap) {
         state_->reset();
         o.state = "capture_gap";

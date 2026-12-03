@@ -102,7 +102,7 @@ void listen_can(const std::string& name, uint32_t seconds, const EmitFrame& emit
                 }
             }
         f.can = native.can_id & CAN_EFF_MASK;
-        f.flags = 0;
+        f.flags = (msg.msg_flags & MSG_DONTROUTE) ? LocalEcho : 0;
         if (native.can_id & CAN_EFF_FLAG)
             f.flags |= Extended;
         if (native.can_id & CAN_RTR_FLAG)

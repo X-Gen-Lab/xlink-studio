@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y qt6-base-dev nlohmann-json3-dev libsqlite3-dev ninja-build
+      - run: sudo apt-get update && sudo apt-get install -y qt6-base-dev qt6-serialport-dev libssl-dev nlohmann-json3-dev libsqlite3-dev ninja-build
       - run: python3 tools/bootstrap.py --test
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install"
       - run: cmake --build build --parallel 3
@@ -40,7 +40,7 @@ jobs:
           install: >-
             git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-nlohmann-json
-            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-serialport mingw-w64-ucrt-x86_64-openssl
       - run: CMAKE_GENERATOR=Ninja python tools/bootstrap.py
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(cygpath -m "$PWD/build-sdk/install")"
       - run: cmake --build build --parallel 3

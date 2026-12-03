@@ -4,7 +4,7 @@ XLink Next 的 C++20 / Qt 6 单跳 CAN 开发工作台。GUI、命令行与 Pyth
 
 ## 启动
 
-需要 CMake 3.21+、C++20 编译器、Qt 6.4+ Widgets、SQLite3、nlohmann-json 3.10+、Python 3.10+ 和 Git。Ubuntu 可安装 `qt6-base-dev libsqlite3-dev nlohmann-json3-dev ninja-build`。Windows 原生构建使用 MSYS2 UCRT64，依赖清单见 CI。
+需要 CMake 3.21+、C++20 编译器、Qt 6.4+ Widgets、Qt Network / SerialPort、OpenSSL、SQLite3、nlohmann-json 3.10+、Python 3.10+ 和 Git。Ubuntu 可安装 `qt6-base-dev qt6-serialport-dev libssl-dev libsqlite3-dev nlohmann-json3-dev ninja-build`。Windows 原生构建使用 MSYS2 UCRT64，依赖清单见 CI。
 
 ```sh
 python3 tools/bootstrap.py --test
@@ -39,6 +39,20 @@ ctest --test-dir build --output-on-failure
 ```
 
 主动发送由单独的 `send --participant` 入口向指定接口交接一帧，成功时报告 `driver_accepted`。软件只读监听与控制器硬件只听模式需分别确认。Windows 支持虚拟通信和离线回放。实体 USB-CAN 的型号与驱动单列验收。
+
+## 其他传输和导出
+
+`providers` 列出当前构建实际装入的适配器。UART 和 TCP 保留字节流；UDP 保留完整数据报、发送方和端口。三者共用采集回放入口。使用 `-DSTUDIO_EXTRA_IO=OFF` 可裁剪 Qt I/O 适配库，Host Engine 的公开类型与构建依赖保持独立。
+
+```sh
+./build/xlink-cli listen --interface udp://127.0.0.1:9900 --seconds 10 --capture udp.xcap
+./build/xlink-cli listen --interface 'uart:///dev/ttyUSB0?baud=115200' --seconds 10
+./build/xlink-cli listen --interface tcp://127.0.0.1:9901 --seconds 10
+./build/xlink-cli pcapng --session drive.xcap > drive.pcapng
+python3 tools/performance.py ./build/xlink-cli
+```
+
+PCAPNG 使用标准 SocketCAN 链路类型，附带原始记录号、丢帧统计与相对时间说明。跨平台二进制从 CI 的 Artifacts 获取；Linux 需要相应运行库。工程可通过独立会话窗口并行观察多个接口，Scope 可以按 Flow 固定多条曲线。
 
 ## 自动化与验证
 

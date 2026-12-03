@@ -8,8 +8,10 @@
 #include <thread>
 namespace studio {
 namespace {
-constexpr size_t block_records = 256, queue_limit = 8192, block_limit = block_records * 96;
-constexpr char signature[] = "XCAPv1\r\n";
+constexpr size_t block_records = 256, queue_limit = 8192,
+                 block_limit = block_records * (65535 + 160);
+constexpr char legacy_signature[] = "XCAPv1\r\n";
+constexpr char signature[] = "XCAPv2\r\n";
 void put(Bytes& b, uint64_t value, unsigned width) {
     for (unsigned i = 0; i < width; i++)
         b.push_back(uint8_t(value >> (8 * i)));
@@ -46,12 +48,22 @@ void pack(Bytes& bytes, const Frame& f) {
     put(bytes, f.us, 8);
     put(bytes, f.can, 4);
     put(bytes, f.lost, 4);
-    put(bytes, f.flags, 2);
+    put(bytes, f.flags | (f.media.index() << 14), 2);
     put(bytes, f.dlc, 1);
     put(bytes, f.size, 1);
     bytes.insert(bytes.end(), f.data.begin(), f.data.begin() + f.size);
+    if (f.media.index()) {
+        auto data = f.bytes();
+        put(bytes, data.size(), 2);
+        if (auto d = std::get_if<Datagram>(&f.media)) {
+            put(bytes, d->sender.size(), 1);
+            bytes.insert(bytes.end(), d->sender.begin(), d->sender.end());
+            put(bytes, d->port, 2);
+        }
+        bytes.insert(bytes.end(), data.begin(), data.end());
+    }
 }
-Frame unpack(const Bytes& bytes, size_t& at) {
+Frame unpack(const Bytes& bytes, size_t& at, bool legacy) {
     Frame f;
     f.id = take(bytes, at, 8);
     f.us = take(bytes, at, 8);
@@ -64,6 +76,32 @@ Frame unpack(const Bytes& bytes, size_t& at) {
         throw std::runtime_error("invalid capture frame size");
     std::copy_n(bytes.begin() + at, f.size, f.data.begin());
     at += f.size;
+    unsigned media = f.flags >> 14;
+    f.flags &= 0x3fff;
+    if (media) {
+        if (legacy || media > 2 || f.size || f.flags)
+            throw std::runtime_error("invalid capture media");
+        size_t n = take(bytes, at, 2);
+        Datagram d;
+        if (media == 2) {
+            size_t len = take(bytes, at, 1);
+            if (len > bytes.size() - at)
+                throw std::runtime_error("truncated sender");
+            d.sender.assign(bytes.begin() + at, bytes.begin() + at + len);
+            at += len;
+            d.port = take(bytes, at, 2);
+        }
+        if (n > bytes.size() - at)
+            throw std::runtime_error("truncated media payload");
+        Bytes data(bytes.begin() + at, bytes.begin() + at + n);
+        at += n;
+        if (media == 1)
+            f.media = StreamChunk{std::move(data)};
+        else {
+            d.bytes = std::move(data);
+            f.media = std::move(d);
+        }
+    }
     return f;
 }
 struct Index {
@@ -103,6 +141,7 @@ struct Recorder::State {
     std::mutex mutex;
     std::condition_variable cv;
     std::deque<Frame> queue;
+    size_t queued_bytes{};
     bool stopping{}, clean{};
     std::exception_ptr error;
     std::thread worker;
@@ -116,6 +155,8 @@ struct Recorder::State {
                          {"connection", 1},
                          {"interface", 1},
                          {"clock", source == "virtual" ? "virtual-us" : "host-monotonic-us"},
+                         {"deploy_sha256", content_digest(d.document)},
+                         {"sdk_commit", "60d20e55f128695ca25a5b47bcb42e168e936283"},
                          {"deployment", d.document}}
                         .dump(2);
         manifest.close();
@@ -148,6 +189,8 @@ struct Recorder::State {
                     break;
                 size_t n = std::min(queue.size(), block_records);
                 frames.assign(queue.begin(), queue.begin() + n);
+                for (auto& f : frames)
+                    queued_bytes -= f.bytes().size();
                 queue.erase(queue.begin(), queue.begin() + n);
                 cv.notify_all();
             }
@@ -192,16 +235,22 @@ Recorder::~Recorder() {
         state_->stop(false);
 }
 void Recorder::append(Frame f) {
-    if (f.size > 64)
+    if (f.size > 64 || f.bytes().size() > 65535 ||
+        (std::holds_alternative<Datagram>(f.media) &&
+         std::get<Datagram>(f.media).sender.size() > 127))
         throw std::invalid_argument("bad frame size");
     auto& s = *state_;
     std::unique_lock lock(s.mutex);
-    s.cv.wait(lock, [&] { return s.stopping || s.queue.size() < queue_limit; });
+    s.cv.wait(lock, [&] {
+        return s.stopping || (s.queue.size() < queue_limit &&
+                              s.queued_bytes + f.bytes().size() <= 8 * 1024 * 1024);
+    });
     if (s.error)
         std::rethrow_exception(s.error);
     if (s.stopping)
         throw std::runtime_error("capture closed");
-    s.queue.push_back(f);
+    s.queued_bytes += f.bytes().size();
+    s.queue.push_back(std::move(f));
     s.cv.notify_one();
 }
 void Recorder::finish() {
@@ -215,15 +264,21 @@ struct Replay::State {
     std::ifstream file;
     std::vector<Frame> batch;
     size_t cursor{};
-    bool ended{};
+    bool ended{}, legacy{};
     uint64_t last_us{};
     explicit State(const Path& p) : file(p / "frames.xcap", std::ios::binary) {
         auto manifest = read_json(p / "manifest.json");
         if (manifest.at("format") != 1)
             throw std::runtime_error("unknown capture version");
+        if (manifest.contains("deploy_sha256") &&
+            manifest.at("deploy_sha256") != content_digest(manifest.at("deployment")))
+            throw std::runtime_error("deployment snapshot digest mismatch");
         deployment = Deployment::parse(manifest.at("deployment"));
         char magic[8];
-        if (!file.read(magic, 8) || !std::equal(magic, magic + 8, signature))
+        if (!file.read(magic, 8))
+            throw std::runtime_error("incomplete XCAP signature");
+        legacy = std::equal(magic, magic + 8, legacy_signature);
+        if (!legacy && !std::equal(magic, magic + 8, signature))
             throw std::runtime_error("invalid XCAP signature");
     }
     void block() {
@@ -254,7 +309,7 @@ struct Replay::State {
         cursor = 0;
         pos = 0;
         for (unsigned i = 0; i < count; i++) {
-            auto f = unpack(data, pos);
+            auto f = unpack(data, pos, legacy);
             if (f.id != info.frames + i + 1 || f.us < last_us)
                 throw std::runtime_error("invalid XCAP order");
             batch.push_back(f);

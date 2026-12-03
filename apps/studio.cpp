@@ -10,6 +10,18 @@ class Studio : public QMainWindow {
     Path capture_, replay_;
     Traffic traffic_;
     Scope* scope_{};
+    QGridLayout* charts_{};
+    std::vector<Scope*> pinned_;
+    void clear_charts() {
+        for (auto* chart : pinned_)
+            delete chart;
+        pinned_.clear();
+        scope_->clear();
+    }
+    void bind_chart(Scope* chart) {
+        chart->select(signal_->currentData().toUInt(),
+                      signal_->currentText().section(" / ", 1).toStdString());
+    }
     QTableView* table_{};
     QTreeWidget *network_{}, *device_{}, *fields_{};
     QPlainTextEdit *schema_{}, *console_output_{};
@@ -26,7 +38,7 @@ class Studio : public QMainWindow {
     std::string source_;
     std::map<std::string, QTreeWidgetItem*> device_rows_;
     static Path path(QString s) {
-        return std::filesystem::u8path(s.toUtf8().constData());
+        return QFileInfo(s).filesystemFilePath();
     }
     static QTreeWidget* tree(QStringList headings) {
         auto t = new QTreeWidget;
@@ -72,12 +84,13 @@ class Studio : public QMainWindow {
             row->setToolTip(0, "身份来源：部署清单");
             if (s)
                 for (auto& field : s->fields) {
-                    QString key = qs(field.name);
+                    QString key = QString::number(f.id) + " / " + qs(field.name);
                     if (signal_->findText(key) < 0)
-                        signal_->addItem(key);
+                        signal_->addItem(key, f.id);
                 }
         }
-        scope_->select(signal_->currentText().toStdString());
+        clear_charts();
+        bind_chart(scope_);
         schema_->setPlainText(qs(d.document.dump(2)));
         for (int i = 0; i < network_->columnCount(); i++)
             network_->resizeColumnToContents(i);
@@ -122,8 +135,9 @@ class Studio : public QMainWindow {
         }
         QString html = "<p>记录 " + QString::number(id) + " · CAN " + QString::number(f->can, 16) +
                        "</p><pre>";
-        for (int i = 0; i < f->size; i++) {
-            auto s = QString("%1 ").arg(f->data[i], 2, 16, QChar('0')).toUpper();
+        auto bytes = f->bytes();
+        for (int i = 0; i < int(std::min<size_t>(bytes.size(), 4096)); i++) {
+            auto s = QString("%1 ").arg(bytes[i], 2, 16, QChar('0')).toUpper();
             html +=
                 (i >= start && i < start + length ? "<b style='background:#baeada'>" + s + "</b>"
                                                   : s);
@@ -167,8 +181,11 @@ class Studio : public QMainWindow {
         std::string note;
         runner_.drain(batch, note);
         for (auto& o : batch) {
-            if (!freeze_->isChecked())
+            if (!freeze_->isChecked()) {
                 scope_->append(o);
+                for (auto* chart : pinned_)
+                    chart->append(o);
+            }
             if (o.state != "decoded")
                 continue;
             auto& j = o.detail;
@@ -186,6 +203,8 @@ class Studio : public QMainWindow {
         }
         traffic_.append(batch);
         scope_->update();
+        for (auto* chart : pinned_)
+            chart->update();
         if (!note.empty())
             status_->setText(qs(note));
         counters_->setText(QString("记录 %1   ·   显示队列覆盖 %2")
@@ -234,6 +253,25 @@ class Studio : public QMainWindow {
             connection_->setText("离线");
             status_->setText("已载入部署");
         });
+        action("独立会话窗口", [&] {
+            auto* w = new Studio;
+            w->setAttribute(Qt::WA_DeleteOnClose);
+            w->show();
+        });
+#ifdef STUDIO_QT_IO
+        action("连接其他接口…", [&] {
+            bool ok = false;
+            auto uri = QInputDialog::getText(
+                this, "原始数据采集", "udp://IP:端口、tcp://IP:端口 或 uart:///设备?baud=115200",
+                QLineEdit::Normal, "udp://127.0.0.1:9900", &ok);
+            if (!ok || uri.isEmpty())
+                return;
+            auto j = project_.document;
+            j["flows"] = Json::array();
+            j["link"] = uri.toStdString();
+            launch(uri.toStdString(), Deployment::parse(j));
+        });
+#endif
         action("虚拟连接", [&] { start_sim(); });
 #ifdef STUDIO_SOCKETCAN
         action("连接 CAN", [&] {
@@ -351,12 +389,31 @@ class Studio : public QMainWindow {
         auto sc = page("实时示波器");
         signal_ = new QComboBox;
         freeze_ = new QCheckBox("冻结显示");
-        sc->addWidget(signal_);
-        sc->addWidget(freeze_);
+        auto controls = new QHBoxLayout;
+        controls->addWidget(signal_, 1);
+        controls->addWidget(freeze_);
+        auto pane = new QWidget;
+        charts_ = new QGridLayout(pane);
         scope_ = new Scope;
-        sc->addWidget(scope_, 1);
-        connect(signal_, &QComboBox::currentTextChanged, this,
-                [&](auto s) { scope_->select(s.toStdString()); });
+        scope_->setMinimumHeight(200);
+        charts_->addWidget(scope_, 0, 0);
+        controls->addWidget(button("固定曲线", [&] {
+            if (signal_->currentIndex() < 0 || pinned_.size() >= 31)
+                return;
+            auto* chart = new Scope;
+            bind_chart(chart);
+            chart->setMinimumHeight(185);
+            auto n = pinned_.size() + 1;
+            charts_->addWidget(chart, int(n / 2), int(n % 2));
+            pinned_.push_back(chart);
+        }));
+        controls->addWidget(button("移除固定曲线", [&] { clear_charts(); }));
+        sc->addLayout(controls);
+        auto scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(pane);
+        sc->addWidget(scroll, 1);
+        connect(signal_, &QComboBox::currentIndexChanged, this, [&](int) { bind_chart(scope_); });
         auto dev = page("设备观测");
         device_ = tree({"Flow / 字段", "最新值", "源代次", "接收时间 · µs"});
         device_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
