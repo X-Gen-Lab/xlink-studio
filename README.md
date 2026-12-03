@@ -59,6 +59,14 @@ python3 tools/performance.py ./build/xlink-cli
 
 PCAPNG 使用标准 SocketCAN 链路类型，附带原始记录号、丢帧统计与相对时间说明。跨平台二进制从 CI 的 Artifacts 获取；Linux 需要相应运行库。工程可通过独立会话窗口并行观察多个接口，Scope 可以按 Flow 固定多条曲线。
 
+## 生成 C11 与 Python 载荷编解码器
+
+```sh
+python3 tools/generate_codecs.py --cli ./build/xlink-cli --project examples/chassis/chassis.xlink.json --flow 70001 --name Velocity --out build/codecs
+```
+
+生成器从固定的上游 Git 提交读取，Studio 导出具有明确字段偏移的定长载荷。输出的 C 和 Python 类型使用原始整数，缩放和物理单位保留在 Studio 的 Schema。Qt Schema 页也可以单独导出 IDL。
+
 ## 自动化与验证
 
 `sdk/python/xlink_host.py` 提供流式的 `Host.simulate()`、`listen()` 和 `replay()`，可通过 `XLINK_CLI` 指定可执行文件。CLI 的标准输出是逐行 JSON 观测，标准错误输出会话摘要。回放返回 3 表示已读取所有完整块但缺少完整结束标记，2 表示校验或 I/O 错误。

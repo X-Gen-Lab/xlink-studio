@@ -12,6 +12,7 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install"
       - run: cmake --build build --parallel 3
       - run: ctest --test-dir build --output-on-failure
+      - run: python tests/codecs.py build/xlink-cli build-sdk/src
       - name: Verify SocketCAN with virtual CAN FD
         run: |
           if ! sudo modprobe vcan; then
@@ -45,11 +46,21 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(cygpath -m "$PWD/build-sdk/install")"
       - run: cmake --build build --parallel 3
       - run: ctest --test-dir build --output-on-failure
+      - run: python tests/codecs.py build/xlink-cli build-sdk/src
       - name: Bundle native executables with Qt
         run: |
           cmake --install build --prefix dist
           python tools/bundle_windows.py dist/bin
           QT_QPA_PLATFORM=offscreen dist/bin/xlink-studio.exe --self-test
+      - name: Verify the portable bundle outside MSYS2
+        shell: pwsh
+        run: |
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          & .\dist\bin\xlink-studio.exe --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\dist\bin\xlink-cli.exe can-devices --plugin virtualcan
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: xlink-studio-windows-x86_64

@@ -53,6 +53,7 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli inspect --can-id ID --data HEX [--project FILE | --raw-only] [--fd]
   xlink-cli replay --session DIR [--from-us N] [--summary]
   xlink-cli validate --project FILE
+  xlink-cli idl --project FILE --flow ID --name TypeName
   xlink-cli budget --input FILE
   xlink-cli listen --interface NAME [--project FILE] [--seconds N] [--capture NEW_DIR] [--capture-only] [--summary]
   xlink-cli send --participant --interface NAME --can-id EXTENDED_ID --data HEX [--fd]
@@ -127,6 +128,13 @@ int main(int argc, char** argv) {
             auto j = d.document;
             j["flows"] = Json::array();
             d = Deployment::parse(j);
+        }
+        if (cmd == "idl") {
+            auto flow = number(args.take("--flow"));
+            auto name = args.take("--name");
+            args.done();
+            std::cout << upstream_idl(d, flow, name).dump(2) << "\n";
+            return 0;
         }
         if (cmd == "validate") {
             args.done();

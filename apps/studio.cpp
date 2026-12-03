@@ -1,5 +1,6 @@
 #include "../ui/runner.hpp"
 #include "../ui/traffic.hpp"
+#include "default.hpp"
 #include <QtWidgets>
 #include <set>
 using namespace studio;
@@ -487,6 +488,31 @@ class Studio : public QMainWindow {
                 throw std::runtime_error("保存失败");
             status_->setText("部署已校验并保存");
         }));
+        sch->addWidget(button("导出上游 IDL…", [&] {
+            auto d = Deployment::parse(Json::parse(schema_->toPlainText().toStdString()));
+            QStringList flows;
+            for (auto& f : d.flows)
+                flows << QString::number(f.id);
+            if (flows.isEmpty())
+                throw std::invalid_argument("缺少 Flow");
+            bool ok = false;
+            auto id = QInputDialog::getItem(this, "导出上游 IDL", "Flow", flows, 0, false, &ok);
+            if (!ok)
+                return;
+            auto name = QInputDialog::getText(this, "导出上游 IDL", "类型名称", QLineEdit::Normal,
+                                              "Velocity", &ok);
+            if (!ok)
+                return;
+            auto doc = upstream_idl(d, id.toUInt(), name.toStdString());
+            auto file = QFileDialog::getSaveFileName(this, "保存 IDL", {}, "JSON (*.json)");
+            if (file.isEmpty())
+                return;
+            QSaveFile out(file);
+            auto bytes = QByteArray::fromStdString(doc.dump(2));
+            if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() ||
+                !out.commit())
+                throw std::runtime_error("写入 IDL 失败");
+        }));
         auto lab = page("确定性仿真");
         auto labform = new QFormLayout;
         count_ = new QSpinBox;
@@ -502,6 +528,37 @@ class Studio : public QMainWindow {
         labform->addRow("故障", fault_);
         lab->addLayout(labform);
         lab->addWidget(button("运行仿真", [&] { start_sim(); }));
+        lab->addWidget(button("Flow 实时预算…", [&] {
+            QDialog dialog(this);
+            dialog.setWindowTitle("Flow 准入预算");
+            dialog.resize(640, 560);
+            QVBoxLayout layout(&dialog);
+            auto* input = new QPlainTextEdit(QString::fromUtf8(example_budget));
+            auto* answer = new QLabel;
+            answer->setWordWrap(true);
+            auto* calculate = new QPushButton("按当前输入计算");
+            layout.addWidget(input);
+            layout.addWidget(calculate);
+            layout.addWidget(answer);
+            auto evaluate = [&] {
+                try {
+                    auto result = budget(Json::parse(input->toPlainText().toStdString()));
+                    if (result.at("status") == "ok") {
+                        answer->setText(
+                            QString("模型信道上界 %1 µs    采用上界 %2 µs    截止余量 %3 µs")
+                                .arg(result.at("channel_us").get<unsigned>())
+                                .arg(result.at("adoption_us").get<unsigned>())
+                                .arg(result.at("slack_us").get<unsigned>()));
+                    } else
+                        answer->setText("模型未证实 · " + qs(result.at("status")));
+                } catch (const std::exception& e) {
+                    answer->setText(qs(e.what()));
+                }
+            };
+            connect(calculate, &QPushButton::clicked, &dialog, evaluate);
+            evaluate();
+            dialog.exec();
+        }));
         lab->addStretch();
         auto rep = page("离线回放");
         rep->addWidget(button("打开会话目录…", [&] { open_replay(); }));

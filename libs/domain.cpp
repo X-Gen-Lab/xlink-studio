@@ -43,6 +43,8 @@ static Address address(const Json& a) {
     return v;
 }
 Deployment Deployment::parse(const Json& j) {
+    if (j.dump().size() > 1000000)
+        throw std::invalid_argument("deployment exceeds capture snapshot budget");
     Deployment d;
     d.document = j;
     require(j.at("format") == 1, "unsupported deployment format");

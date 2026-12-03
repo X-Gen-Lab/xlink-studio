@@ -163,7 +163,7 @@ struct Recorder::State {
                          {"deploy_sha256", content_digest(d.document)},
                          {"sdk_commit", "60d20e55f128695ca25a5b47bcb42e168e936283"},
                          {"deployment", d.document}}
-                        .dump(2);
+                        .dump();
         manifest.close();
         index.open(dir);
         file.open(p / "frames.xcap", std::ios::binary);

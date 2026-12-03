@@ -125,6 +125,7 @@ struct CaptureInfo {
     bool complete{};
 };
 Json analyze(const Path&);
+Json upstream_idl(const Deployment&, uint32_t flow, const std::string& name);
 CaptureInfo export_pcapng(const Path&, std::ostream&);
 class Recorder {
   public:

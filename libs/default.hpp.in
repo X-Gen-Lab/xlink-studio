@@ -1,2 +1,3 @@
 #pragma once
 inline constexpr char default_deployment[] = R"xlink(@DEFAULT_DEPLOYMENT@)xlink";
+inline constexpr char example_budget[]=R"xlink(@EXAMPLE_BUDGET@)xlink";
