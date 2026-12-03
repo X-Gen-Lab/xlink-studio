@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char default_deployment[] = R"xlink(@DEFAULT_DEPLOYMENT@)xlink";

@@ -1,0 +1,50 @@
+# XLink Studio
+
+XLink Next 的 C++20 / Qt 6 单跳 CAN 开发工作台。GUI、命令行与 Python 自动化共用 Host Engine、部署校验、记录和回放。首版以 M2 内核和 M3 单跳传输为协议基线。
+
+## 启动
+
+需要 CMake 3.21+、C++20 编译器、Qt 6.4+ Widgets、SQLite3、nlohmann-json 3.10+、Python 3.10+ 和 Git。Ubuntu 可安装 `qt6-base-dev libsqlite3-dev nlohmann-json3-dev ninja-build`。Windows 原生构建使用 MSYS2 UCRT64，依赖清单见 CI。
+
+```sh
+python3 tools/bootstrap.py --test
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install"
+cmake --build build
+ctest --test-dir build --output-on-failure
+./build/xlink-studio
+```
+
+`-DSTUDIO_GUI=OFF` 生成无界面工具。已安装的 SDK 可直接通过 `CMAKE_PREFIX_PATH` 使用。发布构建固定 SDK 提交为 `60d20e55f128695ca25a5b47bcb42e168e936283`。
+
+## 在五分钟内验证一条链路
+
+```sh
+./build/xlink-cli simulate --project examples/velocity.json --count 3 --capture drive.xcap
+./build/xlink-cli replay --session drive.xcap
+./build/xlink-cli inspect --can-id 0x08000123 --data 0403020185ff2d00
+./build/xlink-cli inspect --raw-only --can-id 0x08000123 --data 0403020185ff2d00
+./build/xlink-cli budget --input examples/budget.json
+```
+
+第一条样本为 −123 mm/s 和 +45 mrad/s。每个字段列出相应记录号、字节偏移和长度。第三条命令使用内置示例部署；第四条演示无映射时的结果。离线回放使用会话自带的部署与 Schema。新录制须使用新的目录名。
+
+在桌面选择「虚拟连接」，进入 Inspector 选中记录、点击字段以查看原始字节。Scope 可切换信号或冻结显示，Device 列出最后一次观测。Schema 页面可编辑、校验及另存部署。Lab 通过种子及故障选项运行仿真。先选择「记录到…」再开始连接即可保存会话。Replay 支持变速、暂停、单步，以及从起点重建状态后定位。
+
+## Linux CAN
+
+在系统已配置的 CAN 或 CAN FD 接口上执行以下命令。如无明确部署，实时监听默认仅输出原始记录。接收时间取自主机单调时钟。
+
+```sh
+./build/xlink-cli listen --interface can0 --seconds 20 --project examples/velocity.json --capture can0.xcap
+```
+
+主动发送由单独的 `send --participant` 入口向指定接口交接一帧，成功时报告 `driver_accepted`。软件只读监听与控制器硬件只听模式需分别确认。Windows 支持虚拟通信和离线回放。实体 USB-CAN 的型号与驱动单列验收。
+
+## 自动化与验证
+
+`sdk/python/xlink_host.py` 提供流式的 `Host.simulate()`、`listen()` 和 `replay()`，可通过 `XLINK_CLI` 指定可执行文件。CLI 的标准输出是逐行 JSON 观测，标准错误输出会话摘要。回放返回 3 表示已读取所有完整块但缺少完整结束标记，2 表示校验或 I/O 错误。
+
+- [架构、证据边界与阶段验收](docs/architecture.md)
+- [协议与采集合同测试](tests/contract.py)
+- [Linux / Windows 构建与 vcan 验证](.github/workflows/build.yml)
+- [XLink Next 规范](https://github.com/X-Gen-Lab/xgen-link/tree/60d20e55f128695ca25a5b47bcb42e168e936283/docs/specification)

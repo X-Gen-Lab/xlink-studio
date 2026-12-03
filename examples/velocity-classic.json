@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "revision": "velocity-classic-v1",
+  "domain": 1,
+  "link": "drive-can",
+  "schemas": [
+    {
+      "id": 1,
+      "version": 1,
+      "name": "velocity-i16-v1",
+      "size": 4,
+      "fields": [
+        {
+          "name": "linear_velocity",
+          "type": "i16",
+          "offset": 0,
+          "unit": "mm/s"
+        },
+        {
+          "name": "angular_velocity",
+          "type": "i16",
+          "offset": 2,
+          "unit": "mrad/s"
+        }
+      ]
+    }
+  ],
+  "flows": [
+    {
+      "id": 70001,
+      "can_id": 134218019,
+      "mode": "classic",
+      "kind": "SAMPLE",
+      "schema": 1,
+      "version": 1,
+      "source": [
+        257,
+        64,
+        7
+      ],
+      "destination": [
+        258,
+        65,
+        9
+      ],
+      "generation": 11
+    }
+  ]
+}

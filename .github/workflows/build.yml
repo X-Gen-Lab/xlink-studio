@@ -1,0 +1,56 @@
+name: Build and verify Studio
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y qt6-base-dev nlohmann-json3-dev libsqlite3-dev ninja-build
+      - run: python3 tools/bootstrap.py --test
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install"
+      - run: cmake --build build --parallel 3
+      - run: ctest --test-dir build --output-on-failure
+      - name: Verify SocketCAN with virtual CAN FD
+        run: |
+          if ! sudo modprobe vcan; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe vcan
+          fi
+          sudo ip link add vcan0 type vcan
+          sudo ip link set vcan0 mtu 72 up
+          python3 tests/socketcan.py build/xlink-cli vcan0 examples/velocity.json
+      - run: cmake --install build --prefix dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xlink-studio-linux-x86_64
+          path: dist/
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-qt6-base
+      - run: CMAKE_GENERATOR=Ninja python tools/bootstrap.py
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(cygpath -m "$PWD/build-sdk/install")"
+      - run: cmake --build build --parallel 3
+      - run: ctest --test-dir build --output-on-failure
+      - name: Bundle native executables with Qt
+        run: |
+          cmake --install build --prefix dist
+          python tools/bundle_windows.py dist/bin
+          QT_QPA_PLATFORM=offscreen dist/bin/xlink-studio.exe --self-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xlink-studio-windows-x86_64
+          path: dist/

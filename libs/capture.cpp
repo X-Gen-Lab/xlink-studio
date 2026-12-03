@@ -1,0 +1,287 @@
+#include "studio/host.hpp"
+#include <algorithm>
+#include <condition_variable>
+#include <deque>
+#include <fstream>
+#include <mutex>
+#include <sqlite3.h>
+#include <thread>
+namespace studio {
+namespace {
+constexpr size_t block_records = 256, queue_limit = 8192, block_limit = block_records * 96;
+constexpr char signature[] = "XCAPv1\r\n";
+void put(Bytes& b, uint64_t value, unsigned width) {
+    for (unsigned i = 0; i < width; i++)
+        b.push_back(uint8_t(value >> (8 * i)));
+}
+uint64_t take(const Bytes& b, size_t& pos, unsigned width) {
+    if (pos > b.size() || width > b.size() - pos)
+        throw std::runtime_error("truncated XCAP record");
+    uint64_t value{};
+    for (unsigned i = 0; i < width; i++)
+        value |= uint64_t(b[pos++]) << (8 * i);
+    return value;
+}
+uint32_t checksum(const Bytes& b) {
+    static const auto table = []() {
+        std::array<uint32_t, 256> t{};
+        for (unsigned i = 0; i < 256; i++) {
+            uint32_t n = i;
+            for (int k = 0; k < 8; k++)
+                n = (n >> 1) ^ ((n & 1) ? 0x82f63b78u : 0);
+            t[i] = n;
+        }
+        return t;
+    }();
+    uint32_t v = ~0u;
+    for (auto c : b)
+        v = table[(v ^ c) & 255] ^ (v >> 8);
+    return ~v;
+}
+void write(std::ofstream& f, const Bytes& b) {
+    f.write(reinterpret_cast<const char*>(b.data()), b.size());
+}
+void pack(Bytes& bytes, const Frame& f) {
+    put(bytes, f.id, 8);
+    put(bytes, f.us, 8);
+    put(bytes, f.can, 4);
+    put(bytes, f.lost, 4);
+    put(bytes, f.flags, 2);
+    put(bytes, f.dlc, 1);
+    put(bytes, f.size, 1);
+    bytes.insert(bytes.end(), f.data.begin(), f.data.begin() + f.size);
+}
+Frame unpack(const Bytes& bytes, size_t& at) {
+    Frame f;
+    f.id = take(bytes, at, 8);
+    f.us = take(bytes, at, 8);
+    f.can = take(bytes, at, 4);
+    f.lost = take(bytes, at, 4);
+    f.flags = take(bytes, at, 2);
+    f.dlc = take(bytes, at, 1);
+    f.size = take(bytes, at, 1);
+    if (f.size > 64 || f.dlc > 15 || f.size > bytes.size() - at)
+        throw std::runtime_error("invalid capture frame size");
+    std::copy_n(bytes.begin() + at, f.size, f.data.begin());
+    at += f.size;
+    return f;
+}
+struct Index {
+    sqlite3* db{};
+    sqlite3_stmt* insert{};
+    ~Index() {
+        sqlite3_finalize(insert);
+        sqlite3_close(db);
+    }
+    void open(const Path& dir) {
+        auto filename = (dir / "index.sqlite").u8string();
+        if (sqlite3_open(reinterpret_cast<const char*>(filename.c_str()), &db) != SQLITE_OK)
+            throw std::runtime_error("open capture index");
+        if (sqlite3_exec(db,
+                         "CREATE TABLE blocks(first_id INTEGER PRIMARY KEY, first_us INTEGER, "
+                         "file_offset INTEGER, count INTEGER)",
+                         nullptr, nullptr, nullptr) != SQLITE_OK ||
+            sqlite3_prepare_v2(db, "INSERT INTO blocks VALUES(?,?,?,?)", -1, &insert, nullptr) !=
+                SQLITE_OK)
+            throw std::runtime_error("initialize capture index");
+    }
+    void add(const Frame& f, int64_t offset, unsigned count) {
+        sqlite3_bind_int64(insert, 1, f.id);
+        sqlite3_bind_int64(insert, 2, f.us);
+        sqlite3_bind_int64(insert, 3, offset);
+        sqlite3_bind_int(insert, 4, count);
+        if (sqlite3_step(insert) != SQLITE_DONE)
+            throw std::runtime_error("write capture index");
+        sqlite3_reset(insert);
+    }
+};
+} // namespace
+struct Recorder::State {
+    Path dir;
+    Index index;
+    std::ofstream file;
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<Frame> queue;
+    bool stopping{}, clean{};
+    std::exception_ptr error;
+    std::thread worker;
+    State(const Path& p, const Deployment& d, const std::string& source) : dir(p) {
+        if (!std::filesystem::create_directory(p))
+            throw std::runtime_error("capture path already exists");
+        std::ofstream manifest(p / "manifest.json");
+        manifest.exceptions(std::ios::badbit | std::ios::failbit);
+        manifest << Json{{"format", 1},
+                         {"source", source},
+                         {"connection", 1},
+                         {"interface", 1},
+                         {"clock", source == "virtual" ? "virtual-us" : "host-monotonic-us"},
+                         {"deployment", d.document}}
+                        .dump(2);
+        manifest.close();
+        index.open(dir);
+        file.open(p / "frames.xcap", std::ios::binary);
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file.write(signature, 8);
+        file.flush();
+        worker = std::thread([this] {
+            try {
+                run();
+            } catch (...) {
+                std::lock_guard guard(mutex);
+                error = std::current_exception();
+                stopping = true;
+                cv.notify_all();
+            }
+        });
+    }
+    void run() {
+        for (;;) {
+            std::vector<Frame> frames;
+            {
+                std::unique_lock lock(mutex);
+                cv.wait(lock, [&] { return stopping || !queue.empty(); });
+                if (!stopping && queue.size() < block_records)
+                    cv.wait_for(lock, std::chrono::milliseconds(25),
+                                [&] { return stopping || queue.size() >= block_records; });
+                if (queue.empty() && stopping)
+                    break;
+                size_t n = std::min(queue.size(), block_records);
+                frames.assign(queue.begin(), queue.begin() + n);
+                queue.erase(queue.begin(), queue.begin() + n);
+                cv.notify_all();
+            }
+            Bytes data;
+            data.reserve(frames.size() * 40);
+            for (auto& f : frames)
+                pack(data, f);
+            Bytes header;
+            put(header, data.size(), 4);
+            put(header, frames.size(), 4);
+            put(header, checksum(data), 4);
+            auto offset = file.tellp();
+            write(file, header);
+            write(file, data);
+            file.flush();
+            index.add(frames.front(), offset, frames.size());
+        }
+        if (clean) {
+            Bytes end(12, 0);
+            write(file, end);
+            file.flush();
+        }
+        file.close();
+    }
+    void stop(bool complete) {
+        {
+            std::lock_guard guard(mutex);
+            if (!stopping) {
+                stopping = true;
+                clean = complete;
+            }
+            cv.notify_all();
+        }
+        if (worker.joinable())
+            worker.join();
+    }
+};
+Recorder::Recorder(const Path& p, const Deployment& d, std::string source)
+    : state_(std::make_unique<State>(p, d, source)) {}
+Recorder::~Recorder() {
+    if (state_)
+        state_->stop(false);
+}
+void Recorder::append(Frame f) {
+    if (f.size > 64)
+        throw std::invalid_argument("bad frame size");
+    auto& s = *state_;
+    std::unique_lock lock(s.mutex);
+    s.cv.wait(lock, [&] { return s.stopping || s.queue.size() < queue_limit; });
+    if (s.error)
+        std::rethrow_exception(s.error);
+    if (s.stopping)
+        throw std::runtime_error("capture closed");
+    s.queue.push_back(f);
+    s.cv.notify_one();
+}
+void Recorder::finish() {
+    state_->stop(true);
+    if (state_->error)
+        std::rethrow_exception(state_->error);
+}
+struct Replay::State {
+    Deployment deployment;
+    CaptureInfo info;
+    std::ifstream file;
+    std::vector<Frame> batch;
+    size_t cursor{};
+    bool ended{};
+    uint64_t last_us{};
+    explicit State(const Path& p) : file(p / "frames.xcap", std::ios::binary) {
+        auto manifest = read_json(p / "manifest.json");
+        if (manifest.at("format") != 1)
+            throw std::runtime_error("unknown capture version");
+        deployment = Deployment::parse(manifest.at("deployment"));
+        char magic[8];
+        if (!file.read(magic, 8) || !std::equal(magic, magic + 8, signature))
+            throw std::runtime_error("invalid XCAP signature");
+    }
+    void block() {
+        Bytes header(12);
+        if (!file.read(reinterpret_cast<char*>(header.data()), 12)) {
+            ended = true;
+            return;
+        }
+        size_t pos{};
+        auto size = take(header, pos, 4), count = take(header, pos, 4), crc = take(header, pos, 4);
+        if (!size && !count && !crc) {
+            if (file.peek() != EOF)
+                throw std::runtime_error("data after XCAP footer");
+            info.complete = true;
+            ended = true;
+            return;
+        }
+        if (!count || count > block_records || size < count * 28 || size > block_limit)
+            throw std::runtime_error("invalid XCAP block header");
+        Bytes data(size);
+        if (!file.read(reinterpret_cast<char*>(data.data()), size)) {
+            ended = true;
+            return;
+        }
+        if (checksum(data) != crc)
+            throw std::runtime_error("XCAP checksum mismatch");
+        batch.clear();
+        cursor = 0;
+        pos = 0;
+        for (unsigned i = 0; i < count; i++) {
+            auto f = unpack(data, pos);
+            if (f.id != info.frames + i + 1 || f.us < last_us)
+                throw std::runtime_error("invalid XCAP order");
+            batch.push_back(f);
+            last_us = f.us;
+            if (f.flags & Gap)
+                info.gaps += f.lost;
+        }
+        if (pos != data.size())
+            throw std::runtime_error("XCAP block has trailing data");
+        info.frames += count;
+        ++info.blocks;
+    }
+};
+Replay::Replay(const Path& p) : state_(std::make_unique<State>(p)) {}
+Replay::~Replay() = default;
+const Deployment& Replay::deployment() const {
+    return state_->deployment;
+}
+const CaptureInfo& Replay::info() const {
+    return state_->info;
+}
+std::optional<Frame> Replay::next() {
+    auto& s = *state_;
+    if (s.cursor == s.batch.size() && !s.ended)
+        s.block();
+    if (s.ended)
+        return {};
+    return s.batch.at(s.cursor++);
+}
+} // namespace studio

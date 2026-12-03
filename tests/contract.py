@@ -1,0 +1,109 @@
+"""Exercise normal CLI entry points against known bytes and damaged captures."""
+import copy
+import json
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+CLI, ROOT = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+sys.argv = sys.argv[:1]
+
+class Contracts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.project = json.loads((ROOT / "examples/velocity.json").read_text())
+    def run_cli(self, *args, code=0):
+        result = subprocess.run([str(CLI), *map(str,args)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return [json.loads(line) for line in result.stdout.splitlines()], result.stderr
+    def save(self, doc, name="project.json"):
+        p = self.dir / name
+        p.write_text(json.dumps(doc))
+        return p
+    def test_upstream_vector_and_evidence(self):
+        raw = ("inspect","--can-id","0x08000123","--data","0403020185ff2d00")
+        row = self.run_cli(*raw)[0][0]
+        detail = row["detail"]
+        self.assertEqual((detail["flow"],detail["sequence"]),(70001,0x01020304))
+        self.assertIsNone(detail["source_time_us"])
+        self.assertEqual([(f["value"],f["unit"]) for f in detail["fields"]],[(-123,"mm/s"),(45,"mrad/s")])
+        self.assertEqual(detail["fields"][1]["bytes"],[{"record":1,"offset":6,"length":2}])
+        self.assertEqual(self.run_cli(*raw,"--raw-only")[0][0]["state"],"unmapped")
+        self.project["schemas"] = []
+        self.assertEqual(self.run_cli(*raw,"--project",self.save(self.project))[0][0]["state"],"unknown_schema")
+    def test_canonical_and_provenance(self):
+        for mode, count in [("classic",13),("fd",1)]:
+            p=ROOT / ("examples/velocity-"+mode+".json")
+            rows,_=self.run_cli("simulate","--project",p)
+            last=rows[-1]["detail"]
+            self.assertEqual(last["source_records"],list(range(1,count+1)))
+            fields=last["fields"]
+            self.assertEqual([f["raw"] for f in fields],[-123,45])
+            for f in fields:
+                fragments=[bytes.fromhex(rows[r["record"]-1]["data"])[r["offset"]:r["offset"]+r["length"]] for r in f["bytes"]]
+                self.assertEqual(int.from_bytes(b"".join(fragments),"little",signed=True),f["raw"])
+    def test_duplicate_timeout_corruption(self):
+        compact,_=self.run_cli("simulate","--count","4","--fault","duplicate")
+        self.assertEqual([r["state"] for r in compact].count("decoded"),4)
+        self.assertEqual([r["state"] for r in compact].count("duplicate"),4)
+        p=ROOT/"examples/velocity-classic.json"
+        for fault,state in [("drop-last","timeout"),("corrupt","corrupt")]:
+            rows,_=self.run_cli("simulate","--project",p,"--fault",fault)
+            self.assertIn(state,[r["state"] for r in rows])
+            self.assertNotIn("decoded",[r["state"] for r in rows])
+    def test_restart_isolation(self):
+        rows,_=self.run_cli("simulate","--project",ROOT/"examples/velocity-fd.json")
+        self.project["flows"][0].update(mode="fd")
+        self.project["flows"][0]["source"][2] += 1
+        row=self.run_cli("inspect","--project",self.save(self.project),"--can-id","0x08000123","--fd","--data",rows[0]["data"])[0][0]
+        self.assertEqual(row["state"],"denied")
+    def test_bounded_capture_tail_recovery_and_index(self):
+        folder=self.dir/"test.xcap"
+        live,_=self.run_cli("simulate","--seed","19","--count","601","--capture",folder)
+        replay,summary=self.run_cli("replay","--session",folder)
+        self.assertEqual(replay,live)
+        self.assertTrue(json.loads(summary)["complete"])
+        with sqlite3.connect(folder/"index.sqlite") as db:
+            self.assertEqual(db.execute("select sum(count) from blocks").fetchone()[0],602)
+        self.run_cli("simulate","--capture",folder,code=2)
+        data=(folder/"frames.xcap").read_bytes()
+        (folder/"frames.xcap").write_bytes(data[:-35])
+        recovered,summary=self.run_cli("replay","--session",folder,code=3)
+        self.assertFalse(json.loads(summary)["complete"])
+        self.assertGreater(len(recovered),0)
+        self.assertEqual(recovered,live[:len(recovered)])
+        damaged=bytearray(data)
+        damaged[45]^=1
+        (folder/"frames.xcap").write_bytes(damaged)
+        self.assertIn("checksum",self.run_cli("replay","--session",folder,code=2)[1])
+    def test_seek_reconstructs_partial_message(self):
+        folder=self.dir/"replay.xcap"
+        self.run_cli("simulate","--project",ROOT/"examples/velocity-classic.json","--capture",folder)
+        rows,_=self.run_cli("replay","--session",folder,"--from-us","6")
+        self.assertEqual(rows[-1]["detail"]["source_records"],list(range(1,14)))
+    def test_schema_and_admission(self):
+        j=self.project
+        j["schemas"][0]["fields"][1]["offset"]=1
+        self.run_cli("validate","--project",self.save(j),code=2)
+        b=json.loads((ROOT/"examples/budget.json").read_text())
+        self.assertEqual(self.run_cli("budget","--input",self.save(b))[0][0]["slack_us"],2620)
+        del b["bounds"]
+        self.assertEqual(self.run_cli("budget","--input",self.save(b))[0][0]["status"],"unsupported")
+    def test_request_and_response_are_observations(self):
+        for kind in ("REQUEST","RESPONSE"):
+            j=copy.deepcopy(self.project)
+            j["flows"][0].update(kind=kind,mode="fd",schema=5)
+            j["schemas"][0].update(id=5,size=2,name="status-v1",fields=[{"name":"status","type":"u16","offset":0}])
+            rows,_=self.run_cli("simulate","--project",self.save(j))
+            self.assertEqual(rows[-1]["detail"]["transaction_id"],1)
+            self.assertEqual(rows[-1]["detail"]["kind"],kind)
+    def test_reject_implicit_send(self):
+        _,err=self.run_cli("send","--interface","vcan0","--can-id","1","--data","00",code=2)
+        self.assertIn("--participant",err)
+if __name__=="__main__":
+    unittest.main()

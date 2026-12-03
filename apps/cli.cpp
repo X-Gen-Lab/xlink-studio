@@ -1,0 +1,201 @@
+#include "studio/host.hpp"
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <set>
+using namespace studio;
+namespace {
+struct Options {
+    std::map<std::string, std::string> values;
+    bool take_flag(const std::string& key) {
+        return values.erase(key) > 0;
+    }
+    std::string take(const std::string& key, std::string fallback = "") {
+        auto it = values.find(key);
+        if (it == values.end())
+            return fallback;
+        auto val = it->second;
+        values.erase(it);
+        return val;
+    }
+    void done() {
+        if (!values.empty())
+            throw std::invalid_argument("unexpected option " + values.begin()->first);
+    }
+};
+Options options(int argc, char** argv) {
+    Options o;
+    for (int i = 2; i < argc; i++) {
+        std::string k = argv[i], v;
+        if (!k.starts_with("--"))
+            throw std::invalid_argument("expected option, got " + k);
+        if (k != "--fd" && k != "--raw-only" && k != "--summary" && k != "--participant") {
+            if (++i >= argc)
+                throw std::invalid_argument("missing value for " + k);
+            v = argv[i];
+        }
+        if (!o.values.emplace(k, v).second)
+            throw std::invalid_argument("duplicate " + k);
+    }
+    return o;
+}
+const char* help = R"(XLink Studio / single-hop diagnostic tools
+  xlink-cli simulate [--project FILE] [--count N] [--seed N] [--period-us N]
+                     [--fault none|duplicate|drop-last|delay|corrupt] [--capture NEW_DIR] [--summary]
+  xlink-cli inspect --can-id ID --data HEX [--project FILE | --raw-only] [--fd]
+  xlink-cli replay --session DIR [--from-us N] [--summary]
+  xlink-cli validate --project FILE
+  xlink-cli budget --input FILE
+  xlink-cli listen --interface NAME [--project FILE] [--seconds N] [--capture NEW_DIR] [--summary]
+  xlink-cli send --participant --interface NAME --can-id EXTENDED_ID --data HEX [--fd]
+  xlink-cli example
+)";
+} // namespace
+int main(int argc, char** argv) {
+    try {
+        if (argc < 2 || std::string(argv[1]) == "--help") {
+            std::cout << help;
+            return 0;
+        }
+        std::string cmd = argv[1];
+        auto args = options(argc, argv);
+        if (cmd == "example") {
+            args.done();
+            std::cout << Deployment::example().document.dump(2) << "\n";
+            return 0;
+        }
+        if (cmd == "budget") {
+            auto path = args.take("--input");
+            args.done();
+            std::cout << budget(read_json(path)).dump() << "\n";
+            return 0;
+        }
+        auto project = args.take("--project");
+        auto d = project.empty() ? Deployment::example() : Deployment::load(project);
+        if (args.take_flag("--raw-only") || (cmd == "listen" && project.empty())) {
+            auto j = d.document;
+            j["flows"] = Json::array();
+            d = Deployment::parse(j);
+        }
+        if (cmd == "validate") {
+            args.done();
+            Engine validate(d);
+            std::cout << Json{{"revision", d.revision}, {"flows", d.flows.size()}}.dump() << "\n";
+            return 0;
+        }
+        if (cmd == "inspect" || cmd == "send") {
+            bool fd = args.take_flag("--fd");
+            auto bytes = unhex(args.take("--data"));
+            Frame frame;
+            frame.can = number(args.take("--can-id"));
+            frame.size = bytes.size();
+            frame.dlc = dlc_for_size(bytes.size());
+            if ((!fd && bytes.size() > 8) || frame.can > 0x1fffffff)
+                throw std::invalid_argument("invalid CAN geometry");
+            if (fd)
+                frame.flags |= FD;
+            std::copy(bytes.begin(), bytes.end(), frame.data.begin());
+            frame.id = 1;
+            if (cmd == "inspect") {
+                args.done();
+                Engine engine(d);
+                std::cout << engine.ingest(frame).json().dump() << "\n";
+                return 0;
+            }
+            if (!args.take_flag("--participant"))
+                throw std::invalid_argument(
+                    "transmission requires --participant and an explicit interface");
+            auto iface = args.take("--interface");
+            args.done();
+#ifdef STUDIO_SOCKETCAN
+            send_can(iface, frame);
+            std::cout << "{\"state\":\"driver_accepted\"}\n";
+            return 0;
+#else
+            throw std::runtime_error("SocketCAN is unavailable on this platform");
+#endif
+        }
+        bool summary = args.take_flag("--summary");
+        auto start = std::chrono::steady_clock::now();
+        std::map<std::string, uint64_t> counts;
+        uint64_t count{};
+        if (cmd == "replay") {
+            Replay replay(args.take("--session"));
+            auto from = std::stoull(args.take("--from-us", "0"));
+            args.done();
+            Session s(replay.deployment(), [&](const Observation& o) {
+                if (o.raw.us >= from) {
+                    ++counts[o.state];
+                    if (!summary)
+                        std::cout << o.json().dump() << "\n";
+                }
+            });
+            while (auto f = replay.next())
+                s.process(*f);
+            auto& info = replay.info();
+            std::cerr << Json{{"complete", info.complete},
+                              {"records", info.frames},
+                              {"blocks", info.blocks},
+                              {"lost", info.gaps},
+                              {"states", counts}}
+                             .dump()
+                      << "\n";
+            return info.complete ? 0 : 3;
+        }
+        Simulation cfg;
+        auto iface = args.take("--interface");
+        uint32_t seconds = 0;
+        if (cmd == "simulate") {
+            cfg.count = number(args.take("--count", "1"));
+            cfg.seed = number(args.take("--seed", "1"));
+            cfg.period_us = number(args.take("--period-us", "10000"));
+            cfg.fault = args.take("--fault", "none");
+        } else if (cmd == "listen") {
+            if (iface.empty())
+                throw std::invalid_argument("provide --interface");
+            seconds = number(args.take("--seconds", "10"));
+        } else
+            throw std::invalid_argument("unknown command " + cmd);
+        auto path = args.take("--capture");
+        args.done();
+        std::unique_ptr<Recorder> rec;
+        if (!path.empty())
+            rec = std::make_unique<Recorder>(path, d, cmd == "simulate" ? "virtual" : iface);
+        Session session(
+            d,
+            [&](const Observation& o) {
+                ++count;
+                ++counts[o.state];
+                if (!summary)
+                    std::cout << o.json().dump() << "\n";
+            },
+            rec.get());
+        auto emit = [&](const Frame& f) {
+            session.process(f);
+            return true;
+        };
+        if (cmd == "simulate")
+            simulate(d, cfg, emit);
+        else {
+#ifdef STUDIO_SOCKETCAN
+            listen_can(iface, seconds, emit, [] { return false; });
+#else
+            throw std::runtime_error("SocketCAN is unavailable on this platform");
+#endif
+        }
+        if (rec)
+            rec->finish();
+        auto elapsed =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        std::cerr << Json{{"observations", count},
+                          {"raw_records", session.count()},
+                          {"elapsed_s", elapsed},
+                          {"states", counts}}
+                         .dump()
+                  << "\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << "\n";
+        return 2;
+    }
+}

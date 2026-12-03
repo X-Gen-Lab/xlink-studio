@@ -1,0 +1,20 @@
+{
+  "frame_us": 160,
+  "period_us": 10000,
+  "deadline_us": 5000,
+  "frames": 1,
+  "bounds": {
+    "lower_frame_us": 160,
+    "carry_in_us": 0,
+    "other_us": 1900,
+    "committed_frames": 1
+  },
+  "higher": [
+    {
+      "cost_us": 160,
+      "period_us": 20000,
+      "jitter_us": 0,
+      "burst": 1
+    }
+  ]
+}
