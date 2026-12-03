@@ -1,6 +1,7 @@
 #include "../ui/runner.hpp"
 #include "../ui/traffic.hpp"
 #include <QtWidgets>
+#include <set>
 using namespace studio;
 using namespace ui;
 class Studio : public QMainWindow {
@@ -23,6 +24,7 @@ class Studio : public QMainWindow {
                       signal_->currentText().section(" / ", 1).toStdString());
     }
     QTableView* table_{};
+    QTreeWidget* topology_{};
     QTreeWidget *network_{}, *device_{}, *fields_{};
     QPlainTextEdit *schema_{}, *console_output_{};
     QTextBrowser* bytes_{};
@@ -72,6 +74,39 @@ class Studio : public QMainWindow {
     }
     void projection(const Deployment& d) {
         network_->clear();
+        topology_->clear();
+        std::map<unsigned, const NodeProfile*> profiles;
+        for (auto& n : d.nodes)
+            profiles[n.node] = &n;
+        std::map<std::pair<std::string, std::string>, QTreeWidgetItem*> devices;
+        std::map<std::tuple<std::string, std::string, std::string>, QTreeWidgetItem*> runtimes;
+        std::map<unsigned, QTreeWidgetItem*> nodes;
+        std::set<std::pair<unsigned, unsigned>> endpoints;
+        for (auto& flow : d.flows)
+            for (auto address : {flow.source, flow.destination}) {
+                auto& node = nodes[address.node];
+                if (!node) {
+                    auto it = profiles.find(address.node);
+                    bool known = it != profiles.end();
+                    std::string group = known ? it->second->device : "物理设备待关联",
+                                uid = known ? it->second->uid : "",
+                                runtime = known ? it->second->runtime : "执行域未知";
+                    auto& device = devices[{group, uid}];
+                    if (!device)
+                        device = new QTreeWidgetItem(
+                            topology_, {qs(group), uid.empty() ? "UID 未提供" : qs(uid)});
+                    auto& rt = runtimes[{group, uid, runtime}];
+                    if (!rt)
+                        rt = new QTreeWidgetItem(device, {qs(runtime), "Runtime"});
+                    node = new QTreeWidgetItem(
+                        rt, {QString("Node %1 / %2").arg(d.domain).arg(address.node),
+                             QString("部署代次 %1").arg(address.generation)});
+                }
+                if (endpoints.emplace(address.node, address.endpoint).second)
+                    new QTreeWidgetItem(
+                        node, {QString("Endpoint %1").arg(address.endpoint), qs(flow.kind)});
+            }
+        topology_->expandToDepth(2);
         device_->clear();
         device_rows_.clear();
         signal_->clear();
@@ -262,12 +297,14 @@ class Studio : public QMainWindow {
         action("连接其他接口…", [&] {
             bool ok = false;
             auto uri = QInputDialog::getText(
-                this, "原始数据采集", "udp://IP:端口、tcp://IP:端口 或 uart:///设备?baud=115200",
+                this, "原始数据采集",
+                "qtcan://插件/设备、udp://IP:端口、tcp://IP:端口 或 uart:///设备",
                 QLineEdit::Normal, "udp://127.0.0.1:9900", &ok);
             if (!ok || uri.isEmpty())
                 return;
             auto j = project_.document;
-            j["flows"] = Json::array();
+            if (!uri.startsWith("qtcan://") || !explicit_project_)
+                j["flows"] = Json::array();
             j["link"] = uri.toStdString();
             launch(uri.toStdString(), Deployment::parse(j));
         });
@@ -314,7 +351,13 @@ class Studio : public QMainWindow {
         statusBar()->addPermanentWidget(counters_);
         auto net = page("网络与 Flow");
         network_ = tree({"链路", "Flow", "绑定", "源节点 → 目的节点", "Schema"});
-        net->addWidget(network_);
+        auto topology = new QSplitter(Qt::Vertical);
+        topology_ = tree({"部署对象", "身份依据"});
+        topology_->setRootIsDecorated(true);
+        topology_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+        topology->addWidget(topology_);
+        topology->addWidget(network_);
+        net->addWidget(topology);
         auto console = page("通信控制台");
         auto form = new QFormLayout;
         can_ = new QLineEdit("0x08000123");
@@ -342,7 +385,7 @@ class Studio : public QMainWindow {
             Engine e(project_);
             console_output_->setPlainText(qs(e.ingest(makeframe()).json().dump(2)));
         }));
-#ifdef STUDIO_SOCKETCAN
+#if defined(STUDIO_SOCKETCAN) || defined(STUDIO_QT_IO)
         console->addWidget(button("向指定接口发送一帧…", [=, this] {
             auto f = makeframe();
             bool ok = false;
@@ -354,8 +397,8 @@ class Studio : public QMainWindow {
                                       iface + "   ID " + can_->text() + "   " + data_->text(),
                                       QMessageBox::Yes | QMessageBox::Cancel,
                                       QMessageBox::Cancel) == QMessageBox::Yes) {
-                send_can(iface.toStdString(), f);
-                console_output_->setPlainText("驱动已接纳");
+                auto result = submit_one(iface.toStdString(), f);
+                console_output_->setPlainText(qs(result));
             }
         }));
 #endif
@@ -365,7 +408,16 @@ class Studio : public QMainWindow {
         auto ins = page("协议分析");
         auto split = new QSplitter(Qt::Vertical);
         table_ = new QTableView;
-        table_->setModel(&traffic_);
+        auto filter = new QLineEdit;
+        filter->setPlaceholderText("筛选 CAN ID、状态或十六进制数据");
+        ins->addWidget(filter);
+        auto proxy = new QSortFilterProxyModel(table_);
+        proxy->setSourceModel(&traffic_);
+        proxy->setFilterKeyColumn(-1);
+        proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
+        table_->setModel(proxy);
+        connect(filter, &QLineEdit::textChanged, proxy,
+                &QSortFilterProxyModel::setFilterFixedString);
         table_->setSelectionBehavior(QAbstractItemView::SelectRows);
         table_->horizontalHeader()->setStretchLastSection(true);
         split->addWidget(table_);
@@ -378,7 +430,7 @@ class Studio : public QMainWindow {
         split->addWidget(bottom);
         ins->addWidget(split);
         connect(table_->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
-                [&](auto i, auto) { select(i.row()); });
+                [this, proxy](auto i, auto) { select(proxy->mapToSource(i).row()); });
         connect(fields_, &QTreeWidget::itemClicked, this, [&](auto item, int) {
             auto link = item->data(0, Qt::UserRole);
             if (link.isValid()) {

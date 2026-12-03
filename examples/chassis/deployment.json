@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "revision": "m3-velocity-v1",
+  "domain": 1,
+  "link": "drive-can",
+  "flows": [
+    {
+      "id": 70001,
+      "can_id": 134218019,
+      "mode": "compact",
+      "kind": "SAMPLE",
+      "schema": 1,
+      "version": 1,
+      "source": [
+        257,
+        64,
+        7
+      ],
+      "destination": [
+        258,
+        65,
+        9
+      ],
+      "generation": 11
+    }
+  ]
+}

@@ -36,7 +36,8 @@ Options options(int argc, char** argv) {
         std::string k = argv[i], v;
         if (!k.starts_with("--"))
             throw std::invalid_argument("expected option, got " + k);
-        if (k != "--fd" && k != "--raw-only" && k != "--summary" && k != "--participant") {
+        if (k != "--capture-only" && k != "--fd" && k != "--raw-only" && k != "--summary" &&
+            k != "--participant") {
             if (++i >= argc)
                 throw std::invalid_argument("missing value for " + k);
             v = argv[i];
@@ -48,13 +49,15 @@ Options options(int argc, char** argv) {
 }
 const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli simulate [--project FILE] [--count N] [--seed N] [--period-us N]
-                     [--fault none|duplicate|drop-last|delay|corrupt] [--capture NEW_DIR] [--summary]
+                     [--fault none|duplicate|drop-last|delay|corrupt] [--capture NEW_DIR] [--capture-only] [--summary]
   xlink-cli inspect --can-id ID --data HEX [--project FILE | --raw-only] [--fd]
   xlink-cli replay --session DIR [--from-us N] [--summary]
   xlink-cli validate --project FILE
   xlink-cli budget --input FILE
-  xlink-cli listen --interface NAME [--project FILE] [--seconds N] [--capture NEW_DIR] [--summary]
+  xlink-cli listen --interface NAME [--project FILE] [--seconds N] [--capture NEW_DIR] [--capture-only] [--summary]
   xlink-cli send --participant --interface NAME --can-id EXTENDED_ID --data HEX [--fd]
+  xlink-cli can-devices [--plugin NAME]
+  xlink-cli analyze --session DIR
   xlink-cli pcapng --session DIR > capture.pcapng
   xlink-cli providers
   xlink-cli example
@@ -71,6 +74,21 @@ int main(int argc, char** argv) {
         }
         std::string cmd = argv[1];
         auto args = options(argc, argv);
+        if (cmd == "analyze") {
+            auto path = args.take("--session");
+            args.done();
+            auto report = analyze(path);
+            std::cout << report.dump(2) << "\n";
+            return report["complete"] == true ? 0 : 3;
+        }
+#ifdef STUDIO_QT_IO
+        if (cmd == "can-devices") {
+            auto plugin = args.take("--plugin");
+            args.done();
+            std::cout << can_devices(plugin).dump() << "\n";
+            return 0;
+        }
+#endif
         if (cmd == "providers") {
             args.done();
             Json result = Json::array();
@@ -140,13 +158,8 @@ int main(int argc, char** argv) {
                     "transmission requires --participant and an explicit interface");
             auto iface = args.take("--interface");
             args.done();
-#ifdef STUDIO_SOCKETCAN
-            send_can(iface, frame);
-            std::cout << "{\"state\":\"driver_accepted\"}\n";
+            std::cout << Json{{"state", submit_one(iface, frame)}}.dump() << "\n";
             return 0;
-#else
-            throw std::runtime_error("SocketCAN is unavailable on this platform");
-#endif
         }
         bool summary = args.take_flag("--summary");
         auto start = std::chrono::steady_clock::now();
@@ -190,6 +203,9 @@ int main(int argc, char** argv) {
         } else
             throw std::invalid_argument("unknown command " + cmd);
         auto path = args.take("--capture");
+        bool capture_only = args.take_flag("--capture-only");
+        if (capture_only && path.empty())
+            throw std::invalid_argument("--capture-only requires --capture");
         args.done();
         std::unique_ptr<Recorder> rec;
         if (!path.empty())
@@ -203,8 +219,15 @@ int main(int argc, char** argv) {
                     std::cout << o.json().dump() << "\n";
             },
             rec.get());
+        uint64_t raw_count = 0;
         auto emit = [&](const Frame& f) {
-            session.process(f);
+            ++raw_count;
+            if (capture_only) {
+                auto owned = f;
+                owned.id = raw_count;
+                rec->append(std::move(owned));
+            } else
+                session.process(f);
             return true;
         };
         if (cmd == "simulate")
@@ -217,7 +240,7 @@ int main(int argc, char** argv) {
         auto elapsed =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         std::cerr << Json{{"observations", count},
-                          {"raw_records", session.count()},
+                          {"raw_records", raw_count},
                           {"elapsed_s", elapsed},
                           {"states", counts}}
                          .dump()

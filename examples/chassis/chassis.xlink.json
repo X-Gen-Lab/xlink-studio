@@ -1,0 +1,19 @@
+{
+  "workspace_format": 1,
+  "types": {
+    "file": "types.json",
+    "sha256": "796ccd78de6883680852b6aeba42b82945466d047dd75dbaca766b6065b57995"
+  },
+  "deployment": {
+    "file": "deployment.json",
+    "sha256": "f18f9bf5f40d321635f42f670a6fbc275bb7118e69ee4f74366a0e225b19f63d"
+  },
+  "endpoints": {
+    "file": "endpoints.json",
+    "sha256": "0ffe3be0d7bf16602c7e569c20fcd73f2c58e1809732698d617aefd66ff48f48"
+  },
+  "devices": {
+    "file": "device-profile.json",
+    "sha256": "13d5e788d322e7c7a132bd900f5a78fe4d0a1376a14c0e7004574399fe00f4b6"
+  }
+}

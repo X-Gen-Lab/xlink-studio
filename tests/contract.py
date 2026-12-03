@@ -133,6 +133,39 @@ class Contracts(unittest.TestCase):
         snap["deployment"]["revision"]="changed"
         manifest.write_text(json.dumps(snap))
         self.assertIn("digest mismatch",self.run_cli("replay","--session",folder,code=2)[1])
+    def test_workspace_snapshot_and_capacity(self):
+        import concurrent.futures
+        source=ROOT/"examples/chassis"
+        shutil.copytree(source,self.dir/"chassis")
+        workspace=self.dir/"chassis"/"chassis.xlink.json"
+        self.run_cli("validate","--project",workspace)
+        self.run_cli("simulate","--project",workspace,"--capture",self.dir/"snapshot")
+        (workspace.parent/"types.json").write_text("[]")
+        self.run_cli("validate","--project",workspace,code=2)
+        self.assertEqual(self.run_cli("replay","--session",self.dir/"snapshot")[0][0]["state"],"decoded")
+        f=self.project["flows"][0]
+        self.project["flows"]=[dict(f,id=f["id"]+i,can_id=f["can_id"]+i,
+            source=[1+2*i,64,7],destination=[2+2*i,65,9]) for i in range(128)]
+        large=self.save(self.project)
+        def simulate_session(_):
+            _,summary=self.run_cli("simulate","--project",large,"--count","2","--period-us","1000","--summary")
+            self.assertEqual(json.loads(summary)["states"],{"decoded":256})
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+            list(pool.map(simulate_session,range(16)))
+    def test_passive_rpc_correlation(self):
+        j=self.project
+        request=j["flows"][0]
+        request.update(kind="REQUEST",mode="fd",schema=5)
+        response=dict(request,kind="RESPONSE",id=request["id"]+1,can_id=request["can_id"]+1,
+                      source=request["destination"],destination=request["source"])
+        j["flows"].append(response)
+        j["schemas"]=[dict(id=5,version=1,name="state",size=2,fields=[dict(name="value",type="u16",offset=0)])]
+        session=self.dir/"rpc.xcap"
+        self.run_cli("simulate","--project",self.save(j),"--count","4","--capture",session,"--capture-only")
+        report=json.loads(subprocess.check_output([CLI,"analyze","--session",session],text=True))
+        self.assertEqual(report["outstanding_requests"],0)
+        self.assertEqual(report["flows"][1]["request_to_response"]["observations"],4)
+        self.assertEqual(report["flows"][0]["arrival_interval"]["p50_us"],10000)
     def test_reject_implicit_send(self):
         _,err=self.run_cli("send","--interface","vcan0","--can-id","1","--data","00",code=2)
         self.assertIn("--participant",err)

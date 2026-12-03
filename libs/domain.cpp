@@ -135,6 +135,37 @@ Deployment Deployment::parse(const Json& j) {
         }
         d.flows.push_back(f);
     }
+    std::set<uint16_t> declared_nodes;
+    for (auto& item : j.value("node_profiles", Json::array())) {
+        NodeProfile node;
+        node.node = bounded(item.at("node"), 65535);
+        node.device = item.at("device");
+        node.uid = item.value("uid", "");
+        node.runtime = item.at("runtime");
+        require(node.node && declared_nodes.insert(node.node).second,
+                "multiple owners for one logical node");
+        d.nodes.push_back(std::move(node));
+    }
+    if (j.contains("endpoint_schemas")) {
+        using EndpointKey = std::pair<uint16_t, uint16_t>;
+        std::map<EndpointKey, const Json*> endpoints;
+        for (auto& item : j.at("endpoint_schemas")) {
+            EndpointKey key{uint16_t(bounded(item.at("node"), 65535)),
+                            uint16_t(bounded(item.at("endpoint"), 65535))};
+            require(endpoints.emplace(key, &item).second, "duplicate endpoint declaration");
+        }
+        for (auto& flow : d.flows)
+            for (const auto& [address, direction] :
+                 {std::pair{flow.source, "publish"}, std::pair{flow.destination, "receive"}}) {
+                auto it = endpoints.find({address.node, address.endpoint});
+                require(it != endpoints.end(), "undeclared endpoint");
+                bool allowed = false;
+                for (auto& c : it->second->at("contracts"))
+                    allowed |= c.at("direction") == direction && c.at("kind") == flow.kind &&
+                               c.at("schema") == flow.schema && c.at("version") == flow.version;
+                require(allowed, "endpoint schema does not admit this Flow");
+            }
+    }
     return d;
 }
 const Schema* Deployment::schema(const Flow& f) const {
@@ -147,7 +178,23 @@ Deployment Deployment::example() {
     return parse(Json::parse(default_deployment));
 }
 Deployment Deployment::load(const Path& p) {
-    return parse(read_json(p));
+    auto root = read_json(p);
+    if (!root.contains("workspace_format"))
+        return parse(root);
+    require(root.at("workspace_format") == 1, "unsupported workspace format");
+    auto resource = [&](const char* name) {
+        auto& ref = root.at(name);
+        auto file = std::filesystem::u8path(ref.at("file").get<std::string>());
+        auto doc = read_json(p.parent_path() / file);
+        require(ref.at("sha256") == content_digest(doc), "workspace resource digest mismatch");
+        return doc;
+    };
+    auto manifest = resource("deployment");
+    manifest["schemas"] = resource("types");
+    manifest["endpoint_schemas"] = resource("endpoints");
+    manifest["node_profiles"] = resource("devices");
+    require(manifest.dump().size() <= 900000, "resolved workspace exceeds capture snapshot budget");
+    return parse(manifest);
 }
 std::string hex(const uint8_t* p, size_t n) {
     static constexpr char digits[] = "0123456789abcdef";

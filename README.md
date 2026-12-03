@@ -4,7 +4,7 @@ XLink Next 的 C++20 / Qt 6 单跳 CAN 开发工作台。GUI、命令行与 Pyth
 
 ## 启动
 
-需要 CMake 3.21+、C++20 编译器、Qt 6.4+ Widgets、Qt Network / SerialPort、OpenSSL、SQLite3、nlohmann-json 3.10+、Python 3.10+ 和 Git。Ubuntu 可安装 `qt6-base-dev qt6-serialport-dev libssl-dev libsqlite3-dev nlohmann-json3-dev ninja-build`。Windows 原生构建使用 MSYS2 UCRT64，依赖清单见 CI。
+需要 CMake 3.21+、C++20 编译器、Qt 6.4+ Widgets、Qt Network / SerialPort / SerialBus、OpenSSL、SQLite3、nlohmann-json 3.10+、Python 3.10+ 和 Git。Ubuntu 可安装 `qt6-base-dev qt6-serialport-dev qt6-serialbus-dev libssl-dev libsqlite3-dev nlohmann-json3-dev ninja-build`。Windows 原生构建使用 MSYS2 UCRT64，依赖清单见 CI。
 
 ```sh
 python3 tools/bootstrap.py --test
@@ -15,6 +15,8 @@ ctest --test-dir build --output-on-failure
 ```
 
 `-DSTUDIO_GUI=OFF` 生成无界面工具。已安装的 SDK 可直接通过 `CMAKE_PREFIX_PATH` 使用。发布构建固定 SDK 提交为 `60d20e55f128695ca25a5b47bcb42e168e936283`。
+
+[四层工程样例](examples/chassis/chassis.xlink.json) 通过 SHA-256 引用类型定义、端点合同、设备 Profile 和部署清单。打开时校验版本、内容和端点方向；采集归档完整快照。GUI 资源树按已声明的 Device、Runtime、Node、Endpoint 分组。
 
 ## 在五分钟内验证一条链路
 
@@ -38,7 +40,7 @@ ctest --test-dir build --output-on-failure
 ./build/xlink-cli listen --interface can0 --seconds 20 --project examples/velocity.json --capture can0.xcap
 ```
 
-主动发送由单独的 `send --participant` 入口向指定接口交接一帧，成功时报告 `driver_accepted`。软件只读监听与控制器硬件只听模式需分别确认。Windows 支持虚拟通信和离线回放。实体 USB-CAN 的型号与驱动单列验收。
+主动发送由单独的 `send --participant` 入口向指定接口交接一帧，成功时报告 `driver_accepted`。软件只读监听与控制器硬件只听模式需分别确认。Windows 和 Linux 提供 Qt SerialBus 厂商插件入口，使用 `xlink-cli can-devices` 查询本机插件及设备，以 `qtcan://插件/设备` 指定接口。仅 Qt 虚拟后端完成自动验收。实体 USB-CAN 的型号与驱动单列验收。
 
 ## 其他传输和导出
 
@@ -48,9 +50,12 @@ ctest --test-dir build --output-on-failure
 ./build/xlink-cli listen --interface udp://127.0.0.1:9900 --seconds 10 --capture udp.xcap
 ./build/xlink-cli listen --interface 'uart:///dev/ttyUSB0?baud=115200' --seconds 10
 ./build/xlink-cli listen --interface tcp://127.0.0.1:9901 --seconds 10
+./build/xlink-cli analyze --session drive.xcap
 ./build/xlink-cli pcapng --session drive.xcap > drive.pcapng
 python3 tools/performance.py ./build/xlink-cli
 ```
+
+`analyze` 按 Flow 统计采样间隔、未观察到的序号、被动匹配请求与应答的往返耗时。P50/P95/P99 采用最近 1,024 次观测；最大值覆盖整个会话。纯采集可使用 `--capture-only --capture 新目录`。
 
 PCAPNG 使用标准 SocketCAN 链路类型，附带原始记录号、丢帧统计与相对时间说明。跨平台二进制从 CI 的 Artifacts 获取；Linux 需要相应运行库。工程可通过独立会话窗口并行观察多个接口，Scope 可以按 Flow 固定多条曲线。
 
@@ -58,6 +63,8 @@ PCAPNG 使用标准 SocketCAN 链路类型，附带原始记录号、丢帧统�
 
 `sdk/python/xlink_host.py` 提供流式的 `Host.simulate()`、`listen()` 和 `replay()`，可通过 `XLINK_CLI` 指定可执行文件。CLI 的标准输出是逐行 JSON 观测，标准错误输出会话摘要。回放返回 3 表示已读取所有完整块但缺少完整结束标记，2 表示校验或 I/O 错误。
 
+- [设计稿 22 节对照与 ADR](docs/decisions.md)
+- [验证结果、吞吐与台架验收](docs/verification.md)
 - [架构、证据边界与阶段验收](docs/architecture.md)
 - [协议与采集合同测试](tests/contract.py)
 - [Linux / Windows 构建与 vcan 验证](.github/workflows/build.yml)

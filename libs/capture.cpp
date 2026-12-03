@@ -4,6 +4,7 @@
 #include <deque>
 #include <fstream>
 #include <mutex>
+#include <openssl/rand.h>
 #include <sqlite3.h>
 #include <thread>
 namespace studio {
@@ -150,7 +151,11 @@ struct Recorder::State {
             throw std::runtime_error("capture path already exists");
         std::ofstream manifest(p / "manifest.json");
         manifest.exceptions(std::ios::badbit | std::ios::failbit);
+        std::array<uint8_t, 16> session_id{};
+        if (RAND_bytes(session_id.data(), session_id.size()) != 1)
+            throw std::runtime_error("session identity unavailable");
         manifest << Json{{"format", 1},
+                         {"session_id", hex(session_id.data(), session_id.size())},
                          {"source", source},
                          {"connection", 1},
                          {"interface", 1},
@@ -251,7 +256,8 @@ void Recorder::append(Frame f) {
         throw std::runtime_error("capture closed");
     s.queued_bytes += f.bytes().size();
     s.queue.push_back(std::move(f));
-    s.cv.notify_one();
+    if (s.queue.size() == 1 || s.queue.size() == block_records)
+        s.cv.notify_one();
 }
 void Recorder::finish() {
     state_->stop(true);

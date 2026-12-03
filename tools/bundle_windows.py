@@ -13,7 +13,10 @@ if platforms is None:
 (out/"platforms").mkdir(exist_ok=True)
 for plugin in ["qwindows.dll","qoffscreen.dll"]:
     shutil.copy2(platforms/plugin,out/"platforms"/plugin)
-pending=list(out.glob("*.exe"))+list((out/"platforms").glob("*.dll"))
+canbus = platforms.parent/"canbus"
+if canbus.is_dir():
+    shutil.copytree(canbus, out/"canbus", dirs_exist_ok=True)
+pending=list(out.glob("*.exe"))+list(out.glob("*/*.dll"))
 seen=set()
 while pending:
     binary=pending.pop()

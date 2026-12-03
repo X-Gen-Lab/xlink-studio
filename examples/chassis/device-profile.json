@@ -1,0 +1,12 @@
+[
+  {
+    "node": 257,
+    "device": "Drive bench",
+    "runtime": "motion"
+  },
+  {
+    "node": 258,
+    "device": "Drive bench",
+    "runtime": "telemetry"
+  }
+]

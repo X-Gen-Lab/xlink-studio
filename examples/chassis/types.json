@@ -1,0 +1,22 @@
+[
+  {
+    "id": 1,
+    "version": 1,
+    "name": "velocity-i16-v1",
+    "size": 4,
+    "fields": [
+      {
+        "name": "linear_velocity",
+        "type": "i16",
+        "offset": 0,
+        "unit": "mm/s"
+      },
+      {
+        "name": "angular_velocity",
+        "type": "i16",
+        "offset": 2,
+        "unit": "mrad/s"
+      }
+    ]
+  }
+]

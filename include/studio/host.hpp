@@ -71,12 +71,17 @@ struct Flow {
     Address source, destination;
     uint64_t generation{};
 };
+struct NodeProfile {
+    uint16_t node{};
+    std::string device, uid, runtime;
+};
 struct Deployment {
     Json document;
     uint16_t domain{};
     std::string revision, link;
     std::vector<Schema> schemas;
     std::vector<Flow> flows;
+    std::vector<NodeProfile> nodes;
     const Schema* schema(const Flow&) const;
     static Deployment parse(const Json&);
     static Deployment example();
@@ -119,6 +124,7 @@ struct CaptureInfo {
     uint64_t frames{}, blocks{}, gaps{};
     bool complete{};
 };
+Json analyze(const Path&);
 CaptureInfo export_pcapng(const Path&, std::ostream&);
 class Recorder {
   public:
