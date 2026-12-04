@@ -65,6 +65,25 @@ std::unique_ptr<QCanBusDevice> open(const std::string& uri) {
         throw std::runtime_error("CAN backend did not finish connecting");
     return dev;
 }
+void disconnect(QCanBusDevice& device) {
+    device.disconnectDevice();
+    if (device.state() != QCanBusDevice::ClosingState)
+        return;
+    // Some backends queue the transport close behind pending writes.
+    // Keep the device and its event loop alive until that close completes.
+    QEventLoop wait;
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    QObject::connect(&device, &QCanBusDevice::stateChanged, &wait, [&](auto state) {
+        if (state == QCanBusDevice::UnconnectedState)
+            wait.quit();
+    });
+    QObject::connect(&deadline, &QTimer::timeout, &wait, &QEventLoop::quit);
+    deadline.start(2000);
+    wait.exec();
+    if (device.state() != QCanBusDevice::UnconnectedState)
+        throw std::runtime_error("CAN backend disconnect was not confirmed");
+}
 Frame read_frame(QCanBusDevice& dev, MonoTime now, IngressIdentity ingress) {
     Frame f;
     f.us = now;
@@ -151,11 +170,11 @@ class QtCanPort final : public ITransportPort {
         return device_->framesToWrite() ? DrainStatus::Pending : DrainStatus::Drained;
     }
     void close() override {
+        ingesting_ = false;
         if (device_) {
-            device_->disconnectDevice();
+            disconnect(*device_);
             device_.reset();
         }
-        ingesting_ = false;
     }
 };
 } // namespace
@@ -209,21 +228,7 @@ std::string submit_qtcan(const std::string& uri, const Frame& f) {
         throw std::runtime_error(dev->errorString().toStdString());
     if (dev->framesToWrite() && !dev->waitForFramesWritten(1000))
         throw std::runtime_error("frame accepted by backend; completion unknown");
-    dev->disconnectDevice();
-    if (dev->state() == QCanBusDevice::ClosingState) {
-        QEventLoop wait;
-        QTimer deadline;
-        deadline.setSingleShot(true);
-        QObject::connect(dev.get(), &QCanBusDevice::stateChanged, &wait, [&](auto state) {
-            if (state == QCanBusDevice::UnconnectedState)
-                wait.quit();
-        });
-        QObject::connect(&deadline, &QTimer::timeout, &wait, &QEventLoop::quit);
-        deadline.start(2000);
-        wait.exec();
-        if (dev->state() != QCanBusDevice::UnconnectedState)
-            throw std::runtime_error("frame accepted by backend; disconnect not confirmed");
-    }
+    disconnect(*dev);
     return "backend_accepted";
 }
 } // namespace studio
