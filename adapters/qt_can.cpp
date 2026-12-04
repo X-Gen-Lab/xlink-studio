@@ -164,10 +164,12 @@ std::unique_ptr<ITransportPort> open_qtcan_port(const PortConfig& config) {
     return std::make_unique<QtCanPort>(config);
 }
 void acquire_qtcan(const std::string& uri, uint32_t seconds, const EmitFrame& deliver,
-                   const std::function<bool()>& stop) {
+                   const std::function<bool()>& stop, const std::function<void()>& ready) {
     auto dev = open(uri);
     QElapsedTimer t;
     t.start();
+    if (ready)
+        ready();
     while (!stop() && (!seconds || t.elapsed() < qint64(seconds) * 1000)) {
         Frame f;
         if (!dev->framesAvailable()) {

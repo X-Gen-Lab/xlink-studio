@@ -218,7 +218,7 @@ class Session {
 };
 #ifdef STUDIO_SOCKETCAN
 void listen_can(const std::string&, uint32_t seconds, const EmitFrame&,
-                const std::function<bool()>& stop);
+                const std::function<bool()>& stop, const std::function<void()>& ready = {});
 void send_can(const std::string&, const Frame&);
 #endif
 } // namespace studio

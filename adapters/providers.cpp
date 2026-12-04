@@ -3,7 +3,8 @@
 #include <stdexcept>
 namespace studio {
 #ifdef STUDIO_QT_IO
-void acquire_qtcan(const std::string&, uint32_t, const EmitFrame&, const std::function<bool()>&);
+void acquire_qtcan(const std::string&, uint32_t, const EmitFrame&, const std::function<bool()>&,
+                   const std::function<void()>&);
 std::string submit_qtcan(const std::string&, const Frame&);
 void acquire_qt(const std::string&, uint32_t, const EmitFrame&, const std::function<bool()>&);
 #endif
@@ -53,20 +54,22 @@ std::string submit_one(const std::string& source, const Frame& frame) {
 #endif
 }
 void acquire(const std::string& source, uint32_t seconds, const EmitFrame& deliver,
-             const std::function<bool()>& stop) {
+             const std::function<bool()>& stop, const std::function<void()>& ready) {
 #ifdef STUDIO_QT_IO
     if (source.starts_with("qtcan://")) {
-        acquire_qtcan(source, seconds, deliver, stop);
+        acquire_qtcan(source, seconds, deliver, stop, ready);
         return;
     }
     if (source.starts_with("udp://") || source.starts_with("tcp://") ||
         source.starts_with("uart://")) {
+        if (ready)
+            throw std::invalid_argument("CAN readiness requires a CAN input");
         acquire_qt(source, seconds, deliver, stop);
         return;
     }
 #endif
 #ifdef STUDIO_SOCKETCAN
-    listen_can(source, seconds, deliver, stop);
+    listen_can(source, seconds, deliver, stop, ready);
 #else
     throw std::invalid_argument("no installed transport for " + source);
 #endif

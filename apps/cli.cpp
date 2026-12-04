@@ -38,7 +38,7 @@ Options options(int argc, char** argv) {
         if (!k.starts_with("--"))
             throw std::invalid_argument("expected option, got " + k);
         if (k != "--capture-only" && k != "--fd" && k != "--raw-only" && k != "--summary" &&
-            k != "--participant") {
+            k != "--participant" && k != "--ready") {
             if (++i >= argc)
                 throw std::invalid_argument("missing value for " + k);
             v = argv[i];
@@ -67,7 +67,7 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli validate --project FILE
   xlink-cli idl --project FILE --flow ID --name TypeName
   xlink-cli budget --input FILE
-  xlink-cli listen --interface NAME [--interface-id ID] [--project FILE] [--seconds N] [--capture NEW_DIR] [--capture-only] [--summary]
+  xlink-cli listen --interface NAME [--interface-id ID] [--project FILE] [--seconds N] [--ready] [--capture NEW_DIR] [--capture-only] [--summary]
   xlink-cli send --participant --interface NAME --can-id EXTENDED_ID --data HEX [--fd]
   xlink-cli publish-sample --participant --interface NAME --project FILE --flow ID
                            --data HEX [--interface-id ID] [--sequence N] [--count N]
@@ -249,6 +249,7 @@ int main(int argc, char** argv) {
         auto iface = args.take("--interface");
         uint32_t seconds = 0;
         IngressIdentity ingress;
+        std::function<void()> ready;
         if (cmd == "simulate") {
             cfg.count = number(args.take("--count", "1"));
             cfg.seed = number(args.take("--seed", "1"));
@@ -259,6 +260,8 @@ int main(int argc, char** argv) {
                 throw std::invalid_argument("provide --interface");
             seconds = number(args.take("--seconds", "10"));
             ingress = selected_ingress(args, d);
+            if (args.take_flag("--ready"))
+                ready = [] { std::cerr << R"({"ready":true})" << std::endl; };
         } else
             throw std::invalid_argument("unknown command " + cmd);
         auto path = args.take("--capture");
@@ -300,7 +303,7 @@ int main(int argc, char** argv) {
                     f.ingress = ingress;
                     return emit(f);
                 },
-                [] { return false; });
+                [] { return false; }, ready);
         }
         if (rec)
             rec->finish();

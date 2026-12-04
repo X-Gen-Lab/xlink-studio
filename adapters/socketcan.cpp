@@ -171,10 +171,12 @@ std::unique_ptr<ITransportPort> open_socketcan_port(const PortConfig& config) {
     return std::make_unique<SocketCanPort>(config);
 }
 void listen_can(const std::string& name, uint32_t seconds, const EmitFrame& emit,
-                const std::function<bool()>& stop) {
+                const std::function<bool()>& stop, const std::function<void()>& ready) {
     SocketCanPort port({name, {}, PortMode::Observer});
     using Clock = std::chrono::steady_clock;
     auto start = Clock::now();
+    if (ready)
+        ready();
     bool keep_running = true;
     auto elapsed = [&] {
         return uint64_t(

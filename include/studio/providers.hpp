@@ -11,5 +11,5 @@ std::string submit_one(const std::string&, const Frame&);
 Json can_devices(const std::string&);
 #endif
 void acquire(const std::string& source, uint32_t seconds, const EmitFrame&,
-             const std::function<bool()>& stop);
+             const std::function<bool()>& stop, const std::function<void()>& ready = {});
 } // namespace studio

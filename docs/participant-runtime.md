@@ -6,7 +6,7 @@
 
 ## 验收入口
 
-两个独立进程分别运行监听器和发送器。下面使用 Qt 虚拟 CAN 连接，部署中的 Flow 与 payload 尺寸需匹配。显式传入的路径驻留上界用于 SDK 的传输 ID 回绕隔离。
+两个独立进程分别运行监听器和发送器。自动验收使用监听器的 `--ready` 事件，事件在 CAN 端口建立之后输出到标准错误。下面使用 Qt 虚拟 CAN 连接，部署中的 Flow 与 payload 尺寸需匹配。显式传入的路径驻留上界用于 SDK 的传输 ID 回绕隔离。
 
 ```sh
 xlink-cli listen --interface 'qtcan://virtualcan/can7?fd=1' --project examples/velocity.json
