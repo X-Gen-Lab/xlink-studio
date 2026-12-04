@@ -207,10 +207,16 @@ PublicationSummary publish_sample(const Deployment& d, IngressIdentity ingress,
         owner.clock.wait_until(std::min(until, owner.now() + 1000));
         drain = port.drain();
     }
-    if (drain == DrainStatus::Drained)
-        port.close();
-    else if (!owner.result.error)
+    if (drain == DrainStatus::Drained) {
+        try {
+            port.close();
+        } catch (const std::exception& e) {
+            if (!owner.result.error)
+                owner.result.error = e.what();
+        }
+    } else if (!owner.result.error) {
         owner.result.error = "driver_drain_unconfirmed";
+    }
     return owner.result;
 }
 } // namespace studio

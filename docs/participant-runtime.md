@@ -15,6 +15,6 @@ xlink-cli publish-sample --participant --interface 'qtcan://virtualcan/can7?fd=1
   --sequence 1 --count 3 --period-us 10000 --residence-us 100000
 ```
 
-标准错误输出本地交接的帧数与释放的记录数。接收器独立确认 Compact、Classic Canonical 和 CAN FD Canonical 样本值与序号。重复收发测试通过相同对象验证连接复用、接口身份、期限拒绝、观察者权限和关闭后的访问。
+标准错误输出本地交接的帧数与释放的记录数。接收器在同一次连接中独立确认 Compact、Classic Canonical 和 CAN FD Canonical 样本值与序号。重复收发测试通过相同对象验证连接复用、接口身份、期限拒绝、观察者权限和关闭后的访问。
 
 本分支包含 S2 双向端口及单通道 SAMPLE 交付。内存虚拟端口使用有界队列，虚拟时钟用于确定性验证期限和背压。跨会话管理器、唤醒事件队列、可观测发送生命周期以及 UI 隔离测试仍归 S2。可靠 EVENT 和 RPC 由 S3 接入。
