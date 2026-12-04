@@ -1,6 +1,74 @@
-# 验证记录与发布条件
+# SDK 2.3 基线迁移与验证记录
 
-## 运行基线
+## S0 交付范围
+
+Studio 从 `88bef76355e7fc4d0acca9612dc3daf018ea7581` 迁移至产品版本 0.2.0，SDK 固定为 `4c02983a99954e30453d18a4f8bb531def646fd2`。核对时 SDK 的 main 已到 2.4.0（`9fa8caa`）。本次构建使用锁定的 2.3.0 提交。Studio 继续提供 M3 单跳工具，主动事务、流、跨域、XCAPv3 和新工作台归后续里程碑。[依赖锁](../dependencies/xlink.json)
+
+| 变更位置 | 实现决策 |
+|---|---|
+| CMake、bootstrap | 从安装包精确查找 2.3.0 的 kernel、codec、transport、endpoint，Linux 增加 socketcan_transport。bootstrap 构建至 M6 的 SDK 组件，Linux 启用 security_linux。 |
+| Peer、Engine、Simulation、部署校验、SocketCAN | 使用 SDK 的公共端点、帧几何、Compact、Canonical 和准入接口。观察器在 RX 接纳后登记原始记录，在内核投递前完成字节索引。记录中只保存解析出的偏移和记录号。 |
+| 录制与发布包 | manifest 增加 Studio 和 SDK 版本。bootstrap 在 SDK 安装目录登记核对过的提交。普通外部 2.3.0 安装包缺少该记录时，`sdk_commit` 为 JSON null。发布包的 `share/xlink-studio/build-info.json` 同时给出预期提交和实际来源。 |
+| C/Python 载荷生成 | SDK 2.3 已归档旧工具。bootstrap 单独保存上游 `60d20e5:tools/xlink/idl.py`，生成时直接读取该 Git 对象。Host 运行时只链接 SDK 2.3 的产物。 |
+| Windows | 配置脚本校验 MSYS2 的 OpenSSL 3.6.5 安装包摘要，显式链接对应的 UCRT64 静态 Crypto 库。打包时携带来源与许可。安装后测试检查 PE 导入，防止使用 3.x 头文件时意外链接到其他主版本。 |
+
+## S0 实测
+
+| 验证入口 | 结果与边界 |
+|---|---|
+| SDK，Linux x86-64 | 从锁定提交进行干净构建，39/39 CTest 通过。包括 Linux 安全提供者、C++ codec 及重定位后的 C11/C++17 消费者。 |
+| Studio，Linux Qt 6.8.2 | 4/4 CTest 通过。CLI 合同覆盖 16 项用例。另执行了上游载荷生成、C11 编译运行、Python 编解码、已安装 CLI 的来源检查、已安装工作台的 offscreen 自测。 |
+| Studio，Linux Headless | 关闭 GUI 及 Qt I/O 后，1/1 CTest 通过。CLI 动态依赖中无 Qt。另用上游直接安装、无来源标记的 SDK 构建并录制，归档中的提交为 null。 |
+| 历史 XCAPv2 与字段证据 | 夹具由 0.1.0 CLI 以种子 19 录制，含两轮 Compact、Classic、FD、REQUEST 和 RESPONSE。2.3 读取 39 条原始记录，可见 38 条观测，10 条完成解码。全部 JSON 观测的规范化 SHA-256 与旧版一致，2 组 RPC 被动匹配。重复分段测试另核对字段引用的是最先接纳的原始帧。[夹具](../tests/fixtures/studio-0.1.0) |
+| Linux SocketCAN | 在 QEMU 启动的 Debian 6.12.117 内核上加载 can、can-raw、can-dev、vcan，用 MTU 72 的 vcan0 运行 SDK 和 Studio 验收程序。256 B SAMPLE 分别经 76 个 Classic 帧及 6 个 FD 帧送达。Studio 实收标准帧、扩展帧、FD 帧，采集与回放逐行一致。 |
+| Windows x64 产物 | 使用原生 UCRT64 GCC 16.2、Qt 6.12.1、OpenSSL 3.6.5 生成 PE。执行环境为 Linux/Wine。Studio 4/4 CTest 通过，包含 Qt Virtual CAN 和 offscreen。另通过 Windows PE 导入检查、安装来源检查和 C11/Python 载荷生成合同。另在仅保留 Windows 系统目录的 PATH 下启动便携工作台并枚举 virtualcan。Windows 原生操作系统的验收以该提交在 windows-2022 runner 上的结果为准。 |
+| 软件吞吐 | 同一云主机对 30 万个虚拟 Compact 样本做一次 Release 测量。纯采集 163,379 样本/秒，采集并解码 104,109 样本/秒，回放解码 177,931 样本/秒。适用条件为 8 B 输入、两个 i16 字段、关闭 UI 和逐条输出。 |
+
+### Windows 上游测试的可移植性
+
+在 Wine / UCRT64 下直接运行上游 36 项测试，首次有 7 项未通过。五项 MCU 归档用 `sorted(Path)` 排列输入再计算哈希，Windows Python 和 POSIX Python 的路径排序不同。另有一个 CAN 向量夹具将标准管道用于二进制 I/O，以及一个反复配置和编译安装消费者的用例触及上游的 90 秒总超时。
+
+Windows 验证脚本对向量夹具启用二进制标准流，为安装消费者预留 600 秒，并把五个原始归档复验脚本交给 MSYS 的 POSIX Python 执行。向量、归档哈希、断言及 SDK 生产源均取自固定提交。UCRT64 / Wine 下 31/31 项通过，包括全部 18 项 SDK 合同、二进制管道向量及安装消费者。其余五项归档脚本均已在 Linux 完整通过。另用 MSYS 的 POSIX Python 在 Wine 中按上游函数复算 13 份归档输入，全部匹配。Wine 上 MSYS Python 启动嵌套 CMake 时返回 `Bad address`，五项脚本在 Windows 原生环境下的全链路结果仍待 runner 提供。[Windows 验证入口](../tools/verify_windows_sdk.sh)
+
+### 复验命令
+
+Linux 从新的 SDK 目录开始。SDK 的 C++ 测试会使用上游锁定的 GoogleTest。
+
+```sh
+python3 tools/bootstrap.py --test
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install"
+cmake --build build --parallel 3
+ctest --test-dir build --output-on-failure
+python3 tests/codecs.py build/xlink-cli build-sdk/src
+cmake --install build --prefix dist
+python3 tests/installed.py dist
+cmake -S . -B build-headless -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTUDIO_GUI=OFF -DSTUDIO_EXTRA_IO=OFF -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install"
+cmake --build build-headless --parallel 3
+ctest --test-dir build-headless --output-on-failure
+```
+
+在已配置且支持 CAN FD 的 vcan0 上执行以下两项。
+
+```sh
+build-sdk/build/tests/xlink_transport_socketcan vcan0
+python3 tests/socketcan.py build/xlink-cli vcan0 examples/velocity.json
+```
+
+Windows 使用 MSYS2 UCRT64 shell，完整 SDK 复验使用 CMake 3.28 以上版本和 MSYS 的 `/usr/bin/python3`。原生构建、依赖打包及清理 PATH 后的运行命令见 [CI 工作流](../.github/workflows/build.yml)。
+
+```sh
+CMAKE_GENERATOR=Ninja python tools/bootstrap.py
+bash tools/verify_windows_sdk.sh
+bash tools/configure_windows.sh
+cmake --build build --parallel 3
+ctest --test-dir build --output-on-failure
+python tests/codecs.py build/xlink-cli build-sdk/src
+```
+
+物理 HIL、实体 USB-CAN、总线仲裁和硬件时间戳仍待指定台架验收。虚拟总线和 Wine 结果分别只登记在其实际运行环境下。
+
+
+## Studio 0.1.0 的历史验证记录
 
 协议库固定到 xgen-link 的 60d20e55f128695ca25a5b47bcb42e168e936283。Linux 主机上游配置关闭 Wire v1，打开 M2/M3、示例及测试，13 项 CTest 通过。规范基线有 52 个编码及逐跳向量、35 个预算向量、9 条行为轨迹和 144 个状态转换。
 
@@ -15,7 +83,7 @@ Studio 的 CTest 通过真实入口覆盖以下边界：
 | Linux vcan | 两个 SocketCAN 入口实收标准帧、扩展帧和 FD 帧，验证原始过滤边界并比对录制与回放 |
 | Windows | UCRT64 原生构建、CLI / Qt 合同、Qt 平台插件及运行库打包；以 CI 产物为准 |
 
-## 虚拟负载实测
+### 0.1.0 虚拟负载实测
 
 云主机 Linux x86_64，GCC 14.2，Release。以 `python3 tools/performance.py ./build/xlink-cli --count 300000` 生成 30 万个 8 B Compact 样本，每条解出两个 i16。下表为单次运行，含进程启动，关闭逐条 JSON 文本输出及绘图。
 

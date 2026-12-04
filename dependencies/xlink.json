@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/X-Gen-Lab/xgen-link.git",
+  "sdk": {
+    "version": "2.3.0",
+    "commit": "4c02983a99954e30453d18a4f8bb531def646fd2"
+  },
+  "payload_generator": {
+    "commit": "60d20e55f128695ca25a5b47bcb42e168e936283",
+    "path": "tools/xlink/idl.py"
+  }
+}

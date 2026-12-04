@@ -1,7 +1,9 @@
 #pragma once
 #include "studio/host.hpp"
 #include <stdexcept>
-#include <xlink/transport_endpoint.h>
+#include <xlink/codec/compact.h>
+#include <xlink/runtime/endpoint.h>
+#include <xlink/runtime/kernel.h>
 namespace studio {
 inline void checked(xlink_status_t result, const char* operation) {
     if (result != XLINK_OK)
@@ -69,7 +71,7 @@ class Peer {
         lane.mode = f.mode == "compact" ? XLINK_TRANSPORT_COMPACT
                     : f.mode == "fd"    ? XLINK_TRANSPORT_SEGMENT_FD
                                         : XLINK_TRANSPORT_SEGMENT_CLASSIC;
-        lane.max_record = f.mode == "compact" ? 8 : s.size + 128;
+        lane.max_record = f.mode == "compact" ? XLINK_COMPACT_RECORD_SIZE : s.size + 128;
         lane.lifetime_us = 100000;
         lane.silence_us = 1000000;
         lane.rate_hz = 100;
@@ -91,6 +93,7 @@ class Peer {
             xlink_kernel_step(&kernel, 8, &work);
             xlink_kernel_unbind(&kernel, a.node, a.generation);
         }
+        xlink_kernel_deinit(&kernel);
     }
 };
 } // namespace studio

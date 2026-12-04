@@ -9,7 +9,7 @@
 #include <sys/socket.h>
 #include <system_error>
 #include <unistd.h>
-#include <xlink/transport_socketcan.h>
+#include <xlink/ports/linux/socketcan.h>
 namespace studio {
 namespace {
 void system_failure(const char* text) {

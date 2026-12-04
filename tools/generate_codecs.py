@@ -16,8 +16,10 @@ def main():
     p.add_argument("--out",type=Path,required=True)
     a=p.parse_args()
     src=a.sdk_source.resolve()
-    script="tools/xlink/idl.py"
-    pin="60d20e55f128695ca25a5b47bcb42e168e936283"
+    lock=Path(__file__).resolve().parents[1]/"dependencies"/"xlink.json"
+    generator=json.loads(lock.read_text(encoding="utf-8"))["payload_generator"]
+    script=generator["path"]
+    pin=generator["commit"]
     # Read the generator directly from the pinned Git object. Its public generate()
     # function validates identifiers, field types and complete schema before output.
     content=subprocess.check_output(["git","-C",str(src),"show",f"{pin}:{script}"])

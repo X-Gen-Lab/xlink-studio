@@ -1,3 +1,4 @@
+#include "build_info.hpp"
 #include "studio/host.hpp"
 #include <algorithm>
 #include <condition_variable>
@@ -161,7 +162,10 @@ struct Recorder::State {
                          {"interface", 1},
                          {"clock", source == "virtual" ? "virtual-us" : "host-monotonic-us"},
                          {"deploy_sha256", content_digest(d.document)},
-                         {"sdk_commit", "60d20e55f128695ca25a5b47bcb42e168e936283"},
+                         {"studio_version", build::version},
+                         {"sdk_version", build::sdk_version},
+                         {"sdk_commit",
+                          build::sdk_commit[0] ? Json(build::sdk_commit) : Json(nullptr)},
                          {"deployment", d.document}}
                         .dump();
         manifest.close();

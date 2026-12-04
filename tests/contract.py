@@ -1,6 +1,7 @@
 """Exercise normal CLI entry points against known bytes and damaged captures."""
 import copy
 from contextlib import closing
+import hashlib
 import json
 import shutil
 import sqlite3
@@ -58,6 +59,20 @@ class Contracts(unittest.TestCase):
             rows,_=self.run_cli("simulate","--project",p,"--fault",fault)
             self.assertIn(state,[r["state"] for r in rows])
             self.assertNotIn("decoded",[r["state"] for r in rows])
+    def test_repeated_segments_keep_original_evidence(self):
+        for mode, count in (("classic", 13), ("fd", 1)):
+            project = ROOT / f"examples/velocity-{mode}.json"
+            rows, _ = self.run_cli("simulate", "--project", project, "--fault", "duplicate")
+            decoded = [r["detail"] for r in rows if r["state"] == "decoded"]
+            self.assertEqual(len(decoded), 1)
+            self.assertEqual(decoded[0]["source_records"], list(range(1, 2 * count, 2)))
+            for field in decoded[0]["fields"]:
+                spans = field["bytes"]
+                self.assertTrue(all(s["record"] % 2 == 1 for s in spans))
+                raw = b"".join(bytes.fromhex(rows[s["record"] - 1]["data"])[
+                    s["offset"]:s["offset"] + s["length"]] for s in spans)
+                self.assertEqual(int.from_bytes(raw, "little", signed=True), field["raw"])
+
     def test_restart_isolation(self):
         rows,_=self.run_cli("simulate","--project",ROOT/"examples/velocity-fd.json")
         self.project["flows"][0].update(mode="fd")
@@ -83,6 +98,35 @@ class Contracts(unittest.TestCase):
         damaged[45]^=1
         (folder/"frames.xcap").write_bytes(damaged)
         self.assertIn("checksum",self.run_cli("replay","--session",folder,code=2)[1])
+    def test_previous_release_capture(self):
+        session = ROOT / "tests/fixtures/studio-0.1.0"
+        rows, summary = self.run_cli("replay", "--session", session)
+        self.assertTrue(json.loads(summary)["complete"])
+        self.assertEqual(json.loads(summary)["records"], 39)
+        # Digest of the 0.1.0 CLI's original JSON observations, including raw
+        # bytes, transaction identities, field values and record/byte references.
+        canonical = json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(hashlib.sha256(canonical).hexdigest(),
+                         "95441d11e0793d50a8ca7d6e8b5d84db91a92f9ab6fa2176955509cf811fe045")
+        report = json.loads(subprocess.check_output([CLI, "analyze", "--session", session], text=True))
+        self.assertEqual(report["outstanding_requests"], 0)
+        self.assertEqual([f["request_to_response"]["observations"] for f in report["flows"]
+                          if f["request_to_response"] is not None], [2])
+
+    def test_python_host_capture_and_replay(self):
+        sys.path.insert(0, str(ROOT / "sdk/python"))
+        self.addCleanup(sys.path.pop, 0)
+        from xlink_host import Host
+        host = Host(CLI)
+        session = self.dir / "python.xcap"
+        live = list(host.simulate(ROOT / "examples/velocity-classic.json", count=2, capture=session))
+        self.assertEqual([r["state"] for r in live].count("decoded"), 2)
+        self.assertEqual(list(host.replay(session)), live)
+        manifest = json.loads((session / "manifest.json").read_text())
+        lock = json.loads((ROOT / "dependencies/xlink.json").read_text())
+        self.assertEqual(manifest["sdk_version"], lock["sdk"]["version"])
+        self.assertIn(manifest["sdk_commit"], (None, lock["sdk"]["commit"]))
+
     def test_seek_reconstructs_partial_message(self):
         folder=self.dir/"replay.xcap"
         self.run_cli("simulate","--project",ROOT/"examples/velocity-classic.json","--capture",folder)

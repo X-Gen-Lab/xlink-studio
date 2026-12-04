@@ -1,10 +1,10 @@
 # XLink Studio
 
-XLink Next 的 C++20 / Qt 6 单跳 CAN 开发工作台。GUI、命令行与 Python 自动化共用 Host Engine、部署校验、记录和回放。首版以 M2 内核和 M3 单跳传输为协议基线。
+XLink Next 的 C++20 / Qt 6 单跳 CAN 开发工作台。GUI、命令行与 Python 自动化共用 Host Engine、部署校验、记录和回放。Studio 0.2.0 使用 XLink SDK 2.3.0 的内核、编解码、单跳传输和端点组件。
 
 ## 启动
 
-需要 CMake 3.21+、C++20 编译器、Qt 6.4+ Widgets、Qt Network / SerialPort / SerialBus、OpenSSL、SQLite3、nlohmann-json 3.10+、Python 3.10+ 和 Git。Ubuntu 可安装 `qt6-base-dev qt6-serialport-dev qt6-serialbus-dev libssl-dev libsqlite3-dev nlohmann-json3-dev ninja-build`。Windows 原生构建使用 MSYS2 UCRT64，依赖清单见 CI。
+需要 CMake 3.21+、C++20 编译器、Qt 6.4+ Widgets、Qt Network / SerialPort / SerialBus、OpenSSL 3.x、SQLite3、nlohmann-json 3.10+、Python 3.10+ 和 Git。Ubuntu 可安装 `qt6-base-dev qt6-serialport-dev qt6-serialbus-dev libssl-dev libsqlite3-dev nlohmann-json3-dev ninja-build`。Windows 使用 MSYS2 UCRT64。运行 `CMAKE_GENERATOR=Ninja python tools/bootstrap.py`，再用 `bash tools/configure_windows.sh` 配置原生 Release 构建。完整 SDK 复验步骤见[验证记录](docs/verification.md)。该脚本校验并单独提取 OpenSSL 3.x 开发包。其余构建与测试命令相同，工具链清单见 CI。
 
 ```sh
 python3 tools/bootstrap.py --test
@@ -14,7 +14,7 @@ ctest --test-dir build --output-on-failure
 ./build/xlink-studio
 ```
 
-`-DSTUDIO_GUI=OFF` 生成无界面工具。已安装的 SDK 可直接通过 `CMAKE_PREFIX_PATH` 使用。发布构建固定 SDK 提交为 `60d20e55f128695ca25a5b47bcb42e168e936283`。
+`-DSTUDIO_GUI=OFF` 生成无界面工具。已安装的 SDK 可直接通过 `CMAKE_PREFIX_PATH` 使用。SDK 提交固定为 `4c02983a99954e30453d18a4f8bb531def646fd2`。原有 `build-sdk` 使用旧版本时，指定新的 `--work build-sdk-2.3`，并将 CMake 前缀指向相应的 `install` 目录。
 
 [四层工程样例](examples/chassis/chassis.xlink.json) 通过 SHA-256 引用类型定义、端点合同、设备 Profile 和部署清单。打开时校验版本、内容和端点方向；采集归档完整快照。GUI 资源树按已声明的 Device、Runtime、Node、Endpoint 分组。
 
@@ -65,7 +65,7 @@ PCAPNG 使用标准 SocketCAN 链路类型，附带原始记录号、丢帧统�
 python3 tools/generate_codecs.py --cli ./build/xlink-cli --project examples/chassis/chassis.xlink.json --flow 70001 --name Velocity --out build/codecs
 ```
 
-生成器从固定的上游 Git 提交读取，Studio 导出具有明确字段偏移的定长载荷。输出的 C 和 Python 类型使用原始整数，缩放和物理单位保留在 Studio 的 Schema。Qt Schema 页也可以单独导出 IDL。
+SDK 2.3 已将载荷生成器归档。bootstrap 单独取得该工具的固定 Git 对象，随后可离线生成 C/Python 载荷代码。使用自定义 SDK 目录时传入 `--sdk-source 对应目录/src`。Studio 导出具有明确字段偏移的定长载荷。输出的 C 和 Python 类型使用原始整数，缩放和物理单位保留在 Studio 的 Schema。Qt Schema 页也可以单独导出 IDL。
 
 ## 自动化与验证
 
@@ -76,4 +76,4 @@ python3 tools/generate_codecs.py --cli ./build/xlink-cli --project examples/chas
 - [架构、证据边界与阶段验收](docs/architecture.md)
 - [协议与采集合同测试](tests/contract.py)
 - [Linux / Windows 构建与 vcan 验证](.github/workflows/build.yml)
-- [XLink Next 规范](https://github.com/X-Gen-Lab/xgen-link/tree/60d20e55f128695ca25a5b47bcb42e168e936283/docs/specification)
+- [XLink Next 规范](https://github.com/X-Gen-Lab/xgen-link/tree/4c02983a99954e30453d18a4f8bb531def646fd2/docs/specification)

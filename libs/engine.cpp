@@ -1,6 +1,10 @@
 #include "peer.hpp"
 #include <algorithm>
 #include <map>
+#include <xlink/bindings/can/frame.h>
+#include <xlink/codec/canonical.h>
+#include <xlink/codec/compact.h>
+#include <xlink/transport/rx.h>
 namespace studio {
 namespace {
 struct Span {
@@ -18,6 +22,7 @@ struct Decoder {
     std::map<uint16_t, Span> spans;
     Observation* output{};
     unsigned payload_offset{};
+    uint16_t evidence_record_size{};
     Decoder(const Flow& f, const Schema& s, uint16_t domain)
         : peer(f, s, domain, false, receive, this), buffer(peer.lane.max_record) {
         slot.data = buffer.data();
@@ -32,10 +37,18 @@ struct Decoder {
     }
     static xlink_status_t accept(void* p, const xlink_transport_rx_record_t* r) {
         auto& d = *static_cast<Decoder*>(p);
-        auto rc = xlink_transport_endpoint_accept(&d.peer.endpoint, r);
-        if (rc == XLINK_OK)
-            d.payload_offset = d.peer.flow.mode == "compact" ? 4 : 1 + r->data[4];
-        return rc;
+        // Borrowed codec views expire on return. Retain only the byte offset
+        // needed to connect kernel delivery with the original CAN frames.
+        if (d.peer.lane.mode == XLINK_TRANSPORT_COMPACT) {
+            d.payload_offset = XLINK_COMPACT_RECORD_SIZE - XLINK_COMPACT_PAYLOAD_SIZE;
+        } else {
+            xlink_canonical_record_t record{};
+            auto rc = xlink_canonical_decode(r->data, r->size, &record);
+            if (rc != XLINK_OK)
+                return rc;
+            d.payload_offset = record.payload - r->data;
+        }
+        return xlink_transport_endpoint_accept(&d.peer.endpoint, r);
     }
     static void receive(void* ctx, const xlink_kernel_flow_t*, const xlink_kernel_message_t* m) {
         auto& d = *static_cast<Decoder*>(ctx);
@@ -103,32 +116,32 @@ struct Decoder {
         xlink_transport_frame_t input{
             f.can, f.data.data(), f.size,
             uint8_t(XLINK_TRANSPORT_EXTENDED | ((f.flags & FD) ? XLINK_TRANSPORT_FD : 0))};
-        bool compact = mapping.mode == "compact";
-        xlink_transport_segment_t seg{};
-        bool candidate = false;
-        if (compact) {
-            spans.clear();
-            spans.emplace(0, Span{0, f.size, f.id, 0});
-        } else if (xlink_transport_segment_decode(xlink_transport_mtu(peer.lane.mode),
-                                                  f.data.data(), f.size, slot.total,
-                                                  &seg) == XLINK_OK) {
-            if (!rx.active && seg.first)
-                spans.clear();
-            if ((!rx.active && seg.first) ||
-                (rx.active && slot.transfer_id == seg.transfer_id && seg.offset == slot.next)) {
-                candidate = spans.emplace(seg.offset, Span{seg.offset, seg.size, f.id, 4}).second;
-            }
-        }
         bool consumed{};
         auto rc = xlink_transport_rx_feed(&rx, &input, f.us, &consumed);
         if (rc == XLINK_OK) {
+            // Only frames accepted by SDK RX contribute evidence. Kernel delivery
+            // occurs in step() below, after their references are available.
+            if (peer.lane.mode == XLINK_TRANSPORT_COMPACT) {
+                spans.clear();
+                spans.emplace(0, Span{0, f.size, f.id, 0});
+            } else {
+                xlink_transport_segment_t seg{};
+                checked(xlink_transport_segment_decode(xlink_transport_mtu(peer.lane.mode),
+                                                       f.data.data(), f.size, evidence_record_size,
+                                                       &seg),
+                        "locate accepted segment");
+                if (seg.first) {
+                    spans.clear();
+                    evidence_record_size = seg.total;
+                }
+                spans.emplace(seg.offset,
+                              Span{seg.offset, seg.size, f.id, XLINK_TRANSPORT_SEGMENT_HEADER});
+            }
             o.state = "segment";
             size_t worked{};
             checked(xlink_kernel_step(&peer.kernel, 1, &worked), "step analysis kernel");
         } else {
             o.state = status_name(rc);
-            if (candidate)
-                spans.erase(seg.offset);
         }
         output = nullptr;
     }

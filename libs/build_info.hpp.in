@@ -1,0 +1,6 @@
+#pragma once
+namespace studio::build {
+inline constexpr char version[] = "@PROJECT_VERSION@";
+inline constexpr char sdk_version[] = "@sdk_version@";
+inline constexpr char sdk_commit[] = "@sdk_commit@";
+}

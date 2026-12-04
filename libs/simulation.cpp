@@ -1,5 +1,7 @@
 #include "peer.hpp"
 #include <random>
+#include <xlink/bindings/can/frame.h>
+#include <xlink/codec/compact.h>
 namespace studio {
 void simulate(const Deployment& d, const Simulation& settings, const EmitFrame& emit) {
     if (d.flows.empty())
@@ -25,7 +27,8 @@ void simulate(const Deployment& d, const Simulation& settings, const EmitFrame& 
             const auto& f = source.flow;
             auto schema = &source.schema;
             Bytes payload(schema->size);
-            if (schema->id == 1 && payload.size() == 4) {
+            if (schema->id == XLINK_COMPACT_VELOCITY_I16_SCHEMA &&
+                payload.size() == XLINK_COMPACT_PAYLOAD_SIZE) {
                 int16_t linear = i ? int16_t(int(random() % 1100) - 550) : -123,
                         angular = i ? int16_t(int(random() % 90) - 45) : 45;
                 payload = {uint8_t(linear), uint8_t(uint16_t(linear) >> 8), uint8_t(angular),
@@ -61,15 +64,15 @@ void simulate(const Deployment& d, const Simulation& settings, const EmitFrame& 
                 raw.us = clock;
                 raw.can = f.can;
                 if (f.mode == "compact") {
-                    raw.size = 8;
-                    std::copy_n(encoded.begin(), 8, raw.data.begin());
+                    raw.size = XLINK_COMPACT_RECORD_SIZE;
+                    std::copy_n(encoded.begin(), raw.size, raw.data.begin());
                     next = n;
                 } else {
                     if (f.mode == "fd")
                         raw.flags |= FD;
-                    checked(xlink_transport_segment_encode(xlink_transport_mtu(source.lane.mode),
-                                                           uint8_t(i), encoded.data(), n, offset,
-                                                           raw.data.data(), 64, &raw.size, &next),
+                    checked(xlink_transport_segment_encode(
+                                xlink_transport_mtu(source.lane.mode), uint8_t(i), encoded.data(),
+                                n, offset, raw.data.data(), raw.data.size(), &raw.size, &next),
                             "segment simulated record");
                 }
                 raw.dlc = dlc_for_size(raw.size);

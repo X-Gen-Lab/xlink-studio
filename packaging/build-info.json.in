@@ -1,0 +1,7 @@
+{
+  "studio_version": "@PROJECT_VERSION@",
+  "openssl_version": "@OPENSSL_VERSION@",
+  "sdk_version": "@sdk_version@",
+  "sdk_expected_commit": "@expected_commit@",
+  "sdk_commit": @sdk_commit_json@
+}

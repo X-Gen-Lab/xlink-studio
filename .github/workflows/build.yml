@@ -13,6 +13,11 @@ jobs:
       - run: cmake --build build --parallel 3
       - run: ctest --test-dir build --output-on-failure
       - run: python tests/codecs.py build/xlink-cli build-sdk/src
+      - name: Build and verify the Qt-free Host
+        run: |
+          cmake -S . -B build-headless -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTUDIO_GUI=OFF -DSTUDIO_EXTRA_IO=OFF -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install"
+          cmake --build build-headless --parallel 3
+          ctest --test-dir build-headless --output-on-failure
       - name: Verify SocketCAN with virtual CAN FD
         run: |
           if ! sudo modprobe vcan; then
@@ -21,8 +26,10 @@ jobs:
           fi
           sudo ip link add vcan0 type vcan
           sudo ip link set vcan0 mtu 72 up
+          build-sdk/build/tests/xlink_transport_socketcan vcan0
           python3 tests/socketcan.py build/xlink-cli vcan0 examples/velocity.json
       - run: cmake --install build --prefix dist
+      - run: python tests/installed.py dist
       - uses: actions/upload-artifact@v4
         with:
           name: xlink-studio-linux-x86_64
@@ -39,11 +46,13 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
-            git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            git python mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-sqlite3 mingw-w64-ucrt-x86_64-nlohmann-json
             mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-serialport mingw-w64-ucrt-x86_64-qt6-serialbus mingw-w64-ucrt-x86_64-openssl
       - run: CMAKE_GENERATOR=Ninja python tools/bootstrap.py
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(cygpath -m "$PWD/build-sdk/install")"
+      - name: Verify the SDK on UCRT64 and reproduce its MCU ledgers
+        run: bash tools/verify_windows_sdk.sh
+      - run: bash tools/configure_windows.sh
       - run: cmake --build build --parallel 3
       - run: ctest --test-dir build --output-on-failure
       - run: python tests/codecs.py build/xlink-cli build-sdk/src
@@ -51,6 +60,8 @@ jobs:
         run: |
           cmake --install build --prefix dist
           python tools/bundle_windows.py dist/bin
+          mkdir -p dist/share/licenses/xlink-studio/openssl3
+          cp build/openssl3/ucrt64/share/licenses/openssl/LICENSE dependencies/msys2-openssl3.sha256 dist/share/licenses/xlink-studio/openssl3/
           QT_QPA_PLATFORM=offscreen dist/bin/xlink-studio.exe --self-test
       - name: Verify the portable bundle outside MSYS2
         shell: pwsh
@@ -61,6 +72,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\dist\bin\xlink-cli.exe can-devices --plugin virtualcan
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: python tests/installed.py dist
       - uses: actions/upload-artifact@v4
         with:
           name: xlink-studio-windows-x86_64

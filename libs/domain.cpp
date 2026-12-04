@@ -7,7 +7,8 @@
 #include <openssl/evp.h>
 #include <set>
 #include <stdexcept>
-#include <xlink/transport_budget.h>
+#include <xlink/codec/compact.h>
+#include <xlink/transport/budget.h>
 namespace studio {
 static void require(bool cond, const char* why) {
     if (!cond)
@@ -118,11 +119,12 @@ Deployment Deployment::parse(const Json& j) {
                         "schema fingerprint mismatch");
         }
         if (f.mode == "compact") {
-            require(f.kind == "SAMPLE" && f.schema == 1, "unsupported Compact contract");
+            require(f.kind == "SAMPLE" && f.schema == XLINK_COMPACT_VELOCITY_I16_SCHEMA,
+                    "unsupported Compact contract");
             if (auto s = d.schema(f)) {
-                require(s->size == 4 && s->fields.size() == 2 && s->fields[0].type == "i16" &&
-                            s->fields[0].offset == 0 && s->fields[1].type == "i16" &&
-                            s->fields[1].offset == 2,
+                require(s->size == XLINK_COMPACT_PAYLOAD_SIZE && s->fields.size() == 2 &&
+                            s->fields[0].type == "i16" && s->fields[0].offset == 0 &&
+                            s->fields[1].type == "i16" && s->fields[1].offset == 2,
                         "Compact velocity requires two i16 values");
             }
         }
