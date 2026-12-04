@@ -91,7 +91,8 @@ void disconnect(QCanBusDevice& device) {
 class VirtualCanBroker {
     QThread thread_;
     QObject* dispatch_{new QObject};
-    std::once_flag initial_;
+    std::mutex init_mutex_;
+    bool initialized_{};
 
   public:
     static VirtualCanBroker& instance() {
@@ -112,7 +113,11 @@ class VirtualCanBroker {
         thread_.wait();
     }
     void initialize(const QUrl& uri) {
-        std::call_once(initial_, [&] { prepare(uri); });
+        std::lock_guard lock(init_mutex_);
+        if (!initialized_) {
+            prepare(uri);
+            initialized_ = true;
+        }
     }
     void prepare(const QUrl& uri) {
         std::exception_ptr failure;
