@@ -18,7 +18,9 @@ struct PublicationSummary {
 };
 
 // Runs on the single owner of port. RX frames are forwarded as observations.
-// The deadline is exclusive. Release outcomes describe the sender only.
+// The deadline is exclusive. Release outcomes describe the sender only. The caller
+// owns port lifetime, including isolation after an unconfirmed drain. Live
+// sessions use SessionManager to own the full open/drain/close sequence.
 PublicationSummary publish_sample(const Deployment&, IngressIdentity, ITransportPort&,
                                   const SamplePublication&, const EmitFrame&,
                                   IRuntimeClock* = nullptr);

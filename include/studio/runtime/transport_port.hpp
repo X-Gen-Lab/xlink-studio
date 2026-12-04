@@ -13,6 +13,7 @@ struct PortConfig {
     std::string source;
     IngressIdentity ingress;
     PortMode mode{PortMode::Observer};
+    std::optional<NodeIdentity> local_node;
 };
 struct TxTicket {
     uint64_t session_generation{};
@@ -37,6 +38,13 @@ class ITransportPort {
     virtual PortCapabilities capabilities() const = 0;
     virtual SubmitResult submit(const Frame&, TxTicket, MonoTime now, MonoTime deadline) = 0;
     virtual void poll(const EmitFrame&, MonoTime now, size_t budget) = 0;
+    // Register owner wakeups for callback-backed ports. Descriptor-backed ports
+    // expose their poll handle instead. Neither path invokes protocol code.
+    virtual void setWake(std::function<void()>) {}
+    virtual int descriptor() const {
+        return -1;
+    }
+    virtual bool writable() const = 0;
     virtual void stopIngress() = 0;
     virtual DrainStatus drain() = 0;
     virtual void close() = 0;

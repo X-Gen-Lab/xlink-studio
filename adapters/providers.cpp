@@ -1,5 +1,5 @@
 #include "studio/providers.hpp"
-#include "studio/runtime/transport_port.hpp"
+#include "studio/runtime/session.hpp"
 #include <stdexcept>
 namespace studio {
 #ifdef STUDIO_QT_IO
@@ -14,6 +14,17 @@ std::unique_ptr<ITransportPort> open_socketcan_port(const PortConfig&);
 #ifdef STUDIO_QT_IO
 std::unique_ptr<ITransportPort> open_qtcan_port(const PortConfig&);
 #endif
+#ifdef STUDIO_QT_IO
+std::unique_ptr<IOwnerWait> make_qt_wait();
+#endif
+std::unique_ptr<IOwnerWait> make_provider_wait(const std::vector<PortConfig>& ports) {
+#ifdef STUDIO_QT_IO
+    for (const auto& port : ports)
+        if (port.source.starts_with("qtcan://"))
+            return make_qt_wait();
+#endif
+    return make_system_wait();
+}
 std::unique_ptr<ITransportPort> open_transport_port(const PortConfig& config) {
 #ifdef STUDIO_QT_IO
     if (config.source.starts_with("qtcan://"))

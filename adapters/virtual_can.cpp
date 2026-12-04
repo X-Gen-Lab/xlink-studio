@@ -9,6 +9,7 @@ struct VirtualLink {
     struct Receiver {
         std::deque<Frame> frames;
         bool open{true};
+        std::function<void()> wake;
     };
     explicit VirtualLink(size_t queue_capacity) : capacity(queue_capacity) {}
     const size_t capacity;
@@ -51,6 +52,8 @@ class VirtualPort final : public ITransportPort {
         if (peer.frames.size() >= link_->capacity)
             return {ticket, SubmitStatus::Busy};
         peer.frames.push_back(input);
+        if (peer.wake)
+            peer.wake();
         return {ticket, SubmitStatus::DriverAccepted};
     }
     void poll(const EmitFrame& emit, MonoTime now, size_t budget) override {
@@ -63,6 +66,9 @@ class VirtualPort final : public ITransportPort {
                     return;
                 frame = std::move(receiver.frames.front());
                 receiver.frames.pop_front();
+                auto& peer = link_->receivers[1 - index_];
+                if (peer.wake)
+                    peer.wake();
             }
             frame.us = now;
             frame.ingress = config_.ingress;
@@ -70,11 +76,24 @@ class VirtualPort final : public ITransportPort {
                 return;
         }
     }
+    bool writable() const override {
+        std::lock_guard lock(link_->guard);
+        const auto& peer = link_->receivers[1 - index_];
+        return !peer.open || peer.frames.size() < link_->capacity;
+    }
+    void setWake(std::function<void()> wake) override {
+        std::lock_guard lock(link_->guard);
+        link_->receivers[index_].wake = std::move(wake);
+    }
     void stopIngress() override {
         std::lock_guard lock(link_->guard);
         auto& receiver = link_->receivers[index_];
         receiver.open = false;
         receiver.frames.clear();
+        receiver.wake = {};
+        auto& peer = link_->receivers[1 - index_];
+        if (peer.wake)
+            peer.wake();
     }
     DrainStatus drain() override {
         return DrainStatus::Drained;

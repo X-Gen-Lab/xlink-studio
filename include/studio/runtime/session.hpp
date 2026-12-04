@@ -1,0 +1,62 @@
+#pragma once
+#include "studio/runtime/participant.hpp"
+#include <future>
+
+namespace studio {
+using SessionId = uint64_t;
+enum class SessionState { Open, Starting, Running, Stopping, Closed, Faulted };
+struct SessionConfig {
+    DeploymentSnapshot deployment;
+    std::vector<PortConfig> ports;
+    size_t command_capacity{32}, event_capacity{1024};
+};
+struct SessionSnapshot {
+    SessionId id{};
+    SessionState state{SessionState::Open};
+    uint64_t queued{}, refused{}, driver_accepted{}, locally_released{}, received{}, event_drops{};
+    std::string error;
+};
+struct PortInterest {
+    int fd;
+    bool writable;
+};
+// notify() is thread safe and latched until wait(). All other calls are owner-only.
+class IOwnerWait {
+  public:
+    virtual ~IOwnerWait() = default;
+    virtual void notify() = 0;
+    virtual void wait(std::optional<MonoTime> delay, std::span<const PortInterest>) = 0;
+};
+std::unique_ptr<IOwnerWait> make_system_wait();
+std::unique_ptr<IOwnerWait> make_provider_wait(const std::vector<PortConfig>&);
+using OpenPort = std::function<std::unique_ptr<ITransportPort>(const PortConfig&)>;
+using OpenWait = std::function<std::unique_ptr<IOwnerWait>(const std::vector<PortConfig>&)>;
+struct FrameHandoff {
+    TxTicket ticket;
+    InterfaceId interface;
+    uint32_t flow;
+    MonoTime us;
+    SubmitStatus status;
+};
+using RuntimeEvent = std::variant<Frame, FrameHandoff>;
+
+// A manager belongs to a workspace. Each started session owns a dedicated
+// thread. An ID identifies exactly one lifetime and cannot restart a closed port.
+class SessionManager {
+  public:
+    SessionManager(OpenPort, OpenWait);
+    ~SessionManager();
+    SessionManager(const SessionManager&) = delete;
+    SessionId open(SessionConfig);
+    void start(SessionId);
+    std::future<PublicationSummary> publish(SessionId, InterfaceId, SamplePublication);
+    SessionSnapshot inspect(SessionId) const;
+    std::vector<RuntimeEvent> takeEvents(SessionId, size_t limit);
+    void stop(SessionId);
+    void close(SessionId);
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace studio

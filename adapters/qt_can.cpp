@@ -119,6 +119,7 @@ class QtCanPort final : public ITransportPort {
     PortConfig config_;
     std::unique_ptr<QCanBusDevice> device_;
     bool ingesting_{true};
+    std::vector<QMetaObject::Connection> connections_;
 
   public:
     explicit QtCanPort(PortConfig config)
@@ -157,6 +158,21 @@ class QtCanPort final : public ITransportPort {
         while (budget-- && device_->framesAvailable())
             if (!emit(read_frame(*device_, now, config_.ingress)))
                 break;
+    }
+    void setWake(std::function<void()> wake) override {
+        for (const auto& connection : connections_)
+            QObject::disconnect(connection);
+        connections_.clear();
+        if (!wake)
+            return;
+        auto* dev = device_.get();
+        connections_ = {QObject::connect(dev, &QCanBusDevice::framesReceived, dev, wake),
+                        QObject::connect(dev, &QCanBusDevice::framesWritten, dev, wake),
+                        QObject::connect(dev, &QCanBusDevice::stateChanged, dev, wake),
+                        QObject::connect(dev, &QCanBusDevice::errorOccurred, dev, wake)};
+    }
+    bool writable() const override {
+        return device_ && device_->framesToWrite() < 64;
     }
     void stopIngress() override {
         ingesting_ = false;

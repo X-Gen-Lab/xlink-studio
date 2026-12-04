@@ -77,6 +77,13 @@ class SocketCanPort final : public ITransportPort {
         while (budget-- && read(emit, now)) {
         }
     }
+    int descriptor() const override {
+        return socket_ ? socket_->fd : -1;
+    }
+    bool writable() const override {
+        pollfd fd{descriptor(), POLLOUT, 0};
+        return ::poll(&fd, 1, 0) > 0 && (fd.revents & POLLOUT);
+    }
     bool wait_readable() {
         pollfd fd{socket_->fd, POLLIN, 0};
         int ready;

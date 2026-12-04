@@ -1,5 +1,5 @@
+#include "session_cli.hpp"
 #include "studio/providers.hpp"
-#include "studio/runtime/participant.hpp"
 #ifdef STUDIO_QT_IO
 #include <QCoreApplication>
 #endif
@@ -72,6 +72,7 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli publish-sample --participant --interface NAME --project FILE --flow ID
                            --data HEX [--interface-id ID] [--sequence N] [--count N]
                            --residence-us N [--period-us N] [--lifetime-us N]
+  xlink-cli session --project FILE [--participant] (--interface NAME [--interface-id ID] | --ports FILE)
   xlink-cli can-devices [--plugin NAME]
   xlink-cli analyze --session DIR
   xlink-cli pcapng --session DIR > capture.pcapng
@@ -159,6 +160,66 @@ int main(int argc, char** argv) {
             std::cout << Json{{"revision", d.revision}, {"flows", d.flows.size()}}.dump() << "\n";
             return 0;
         }
+        if (cmd == "session") {
+            if (project.empty())
+                throw std::invalid_argument("session requires an explicit project");
+            bool participant = args.take_flag("--participant");
+            auto config = args.take("--ports");
+            std::vector<PortConfig> ports;
+            if (config.empty()) {
+                auto source = args.take("--interface");
+                auto ingress = selected_ingress(args, d);
+                if (!ingress.interface)
+                    ingress = d.ingress(1);
+                ports.push_back(
+                    {source, ingress, participant ? PortMode::Participant : PortMode::Observer});
+            } else {
+                auto items = read_json(config);
+                if (!items.is_array())
+                    throw std::invalid_argument("expected port array");
+                for (auto& item : items) {
+                    const auto& n = item.at("interface");
+                    if (!n.is_number_unsigned() || !n.get<uint64_t>() ||
+                        n.get<uint64_t>() > UINT16_MAX)
+                        throw std::invalid_argument("invalid interface ID");
+                    auto role = item.value("role", std::string("observer"));
+                    if (role != "observer" && !(role == "participant" && participant))
+                        throw std::invalid_argument("invalid or unauthorized port role");
+                    ports.push_back(
+                        {item.at("source").get<std::string>(), d.ingress(n.get<InterfaceId>()),
+                         role == "participant" ? PortMode::Participant : PortMode::Observer});
+                    if (item.contains("local_node")) {
+                        const auto& node = item.at("local_node");
+                        if (!node.is_array() || node.size() != 3 || !node[0].is_number_unsigned() ||
+                            !node[1].is_number_unsigned() || !node[2].is_number_unsigned() ||
+                            node[0].get<uint64_t>() > UINT16_MAX ||
+                            node[1].get<uint64_t>() > UINT16_MAX)
+                            throw std::invalid_argument(
+                                "expected local_node [domain,node,generation]");
+                        ports.back().local_node =
+                            NodeIdentity{node[0].get<uint16_t>(), node[1].get<uint16_t>(),
+                                         node[2].get<uint64_t>()};
+                    }
+                }
+            }
+            for (auto& p : ports)
+                if (p.mode == PortMode::Participant && !p.local_node) {
+                    for (const auto& b : d.bindings) {
+                        if (b.interface != p.ingress.interface)
+                            continue;
+                        const auto& f = d.flow(b.flow);
+                        if (f.kind != "SAMPLE")
+                            continue;
+                        auto node = NodeIdentity::from(f.source);
+                        if (p.local_node && p.local_node != node)
+                            throw std::invalid_argument(
+                                "multiple SAMPLE publishers: select local_node in --ports");
+                        p.local_node = node;
+                    }
+                }
+            args.done();
+            return run_session_cli(d, std::move(ports));
+        }
         if (cmd == "publish-sample") {
             if (!args.take_flag("--participant") || project.empty())
                 throw std::invalid_argument(
@@ -176,19 +237,9 @@ int main(int argc, char** argv) {
             cfg.residence_us = number(args.take("--residence-us"));
             cfg.payload = unhex(args.take("--data"), 4096);
             args.done();
-            auto port = open_transport_port({source, ingress, PortMode::Participant});
-            Session observed(
-                d, [](const Observation& row) { std::cout << row.json().dump() << '\n'; });
-            auto result = publish_sample(d, ingress, *port, cfg, [&](const Frame& frame) {
-                observed.process(frame);
-                return true;
-            });
-            std::cerr << Json{{"locally_released", result.locally_released},
-                              {"driver_accepted", result.driver_accepted},
-                              {"error", result.error ? Json(*result.error) : Json(nullptr)}}
-                             .dump()
-                      << '\n';
-            return result.error ? 2 : 0;
+            auto local = NodeIdentity::from(d.flow(cfg.flow).source);
+            return run_publication(d, {source, ingress, PortMode::Participant, local},
+                                   std::move(cfg));
         }
         if (cmd == "inspect" || cmd == "send") {
             bool fd = args.take_flag("--fd");

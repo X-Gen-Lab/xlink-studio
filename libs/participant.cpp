@@ -1,222 +1,263 @@
-#include "studio/runtime/participant.hpp"
-#include "peer.hpp"
+#include "sample_lane.hpp"
 #include <atomic>
 #include <chrono>
 #include <thread>
-#include <xlink/transport/tx.h>
+#include <utility>
 
 namespace studio {
 namespace {
-using Clock = std::chrono::steady_clock;
-std::atomic_uint64_t next_session{1};
-class SteadyClock final : public IRuntimeClock {
-    const Clock::time_point epoch_{Clock::now()};
-
-  public:
-    MonoTime now() const override {
-        return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - epoch_).count();
+const ChannelBinding& binding(const Deployment& d, IngressIdentity in, uint32_t id) {
+    d.resolve(in);
+    const ChannelBinding* found{};
+    for (auto& b : d.bindings) {
+        if (b.flow != id || b.interface != in.interface)
+            continue;
+        if (found)
+            throw std::invalid_argument("ambiguous sample channel");
+        found = &b;
     }
-    void wait_until(MonoTime until) override {
-        std::this_thread::sleep_until(epoch_ + std::chrono::microseconds(until));
-    }
-};
-struct Owner {
-    ITransportPort& port;
-    xlink_transport_tx_t tx{};
-    xlink_transport_tx_slot_t slot{};
-    xlink_transport_tx_lane_t lane{};
-    xlink_transport_tx_config_t config{};
-    std::array<uint8_t, XLINK_TRANSPORT_FD_MTU> frame_buffer{};
-    Bytes copied, encoded;
-    IRuntimeClock& clock;
-    IngressIdentity ingress;
-    PublicationSummary result;
-    bool busy{};
-    uint64_t generation{next_session.fetch_add(1)};
-    std::optional<xlink_status_t> released;
-
-    explicit Owner(ITransportPort& p, IngressIdentity input, const Peer& peer,
-                   const SamplePublication& cfg, IRuntimeClock& time)
-        : port(p), copied(peer.lane.max_record), encoded(peer.lane.max_record), clock(time),
-          ingress(input) {
-        lane.can_id = peer.binding.can;
-        lane.generation = peer.binding.generation;
-        lane.max_record = peer.lane.max_record;
-        lane.max_lifetime_us = cfg.lifetime_us;
-        lane.residence_us = cfg.residence_us;
-        lane.period_us = cfg.period_us;
-        lane.burst = 1;
-        lane.mode = peer.lane.mode;
-        slot.copy_data = copied.data();
-        slot.copy_capacity = uint16_t(copied.size());
-        config = {&lane,
-                  &slot,
-                  1,
-                  1,
-                  frame_buffer.data(),
-                  uint8_t(frame_buffer.size()),
-                  [](void* self) { return static_cast<Owner*>(self)->now(); },
-                  this,
-                  offer,
-                  this};
-        checked(xlink_transport_tx_init(&tx, &config), "initialize transmit lane");
-    }
-    ~Owner() {
-        // Current ports copy synchronously. Cancel any unsent SDK copy if a
-        // host operation unwinds before the normal drain.
-        if (tx.config) {
-            xlink_transport_tx_stop(&tx, 0, lane.generation);
-            size_t processed{};
-            xlink_transport_tx_step(&tx, 16, &processed);
-            xlink_transport_tx_deinit(&tx);
-        }
-    }
-    MonoTime now() const {
-        return clock.now();
-    }
-    MonoTime deadline{};
-    static xlink_transport_offer_t offer(void* self, const xlink_transport_frame_t* input,
-                                         xlink_transport_ticket_t sdk_ticket) noexcept try {
-        auto& owner = *static_cast<Owner*>(self);
-        Frame frame;
-        frame.can = input->can_id;
-        frame.size = input->size;
-        frame.dlc = dlc_for_size(input->size);
-        frame.ingress = owner.ingress;
-        if (input->flags & XLINK_TRANSPORT_FD)
-            frame.flags |= FD;
-        std::copy_n(input->data, input->size, frame.data.begin());
-        auto status =
-            owner.port
-                .submit(frame, {owner.generation, sdk_ticket.serial}, owner.now(), owner.deadline)
-                .status;
-        switch (status) {
-        case SubmitStatus::DriverAccepted:
-            ++owner.result.driver_accepted;
-            return XLINK_TRANSPORT_COPIED;
-        case SubmitStatus::Busy:
-            owner.busy = true;
-            return XLINK_TRANSPORT_BUSY;
-        default:
-            return XLINK_TRANSPORT_FAILED;
-        }
-    } catch (...) {
-        return XLINK_TRANSPORT_FAILED;
-    }
-    static void release(void* self, xlink_status_t outcome) {
-        static_cast<Owner*>(self)->released = outcome;
-    }
-    void step() {
-        size_t processed{};
-        checked(xlink_transport_tx_step(&tx, 16, &processed), "step transmit lane");
-    }
-    void stop() {
-        xlink_transport_tx_stop(&tx, 0, lane.generation);
-        while (!xlink_transport_tx_drained(&tx, 0))
-            step();
-        checked(xlink_transport_tx_deinit(&tx), "deinitialize transmit lane");
-    }
-    void wait_until(MonoTime wake, const EmitFrame& emit) {
-        port.poll(emit, now(), 32);
-        auto current = now();
-        if (current < wake)
-            clock.wait_until(std::min(wake, current + 1000));
-    }
-};
+    if (!found)
+        throw std::invalid_argument("sample channel not deployed");
+    return *found;
+}
+const Schema& schema(const Deployment& d, const Flow& flow) {
+    auto* result = d.schema(flow);
+    if (!result || flow.kind != "SAMPLE")
+        throw std::invalid_argument("expected SAMPLE schema");
+    return *result;
+}
 } // namespace
-
+MonoTime steady_us() {
+    static const auto epoch = std::chrono::steady_clock::now();
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() -
+                                                                 epoch)
+        .count();
+}
+uint64_t new_session_id() {
+    static std::atomic_uint64_t next{1};
+    auto id = next.load();
+    while (id && !next.compare_exchange_weak(id, id + 1)) {
+    }
+    if (!id)
+        throw std::overflow_error("session generation exhausted");
+    return id;
+}
+SampleLane::SampleLane(const Deployment& d, IngressIdentity in, ITransportPort& port,
+                       const SamplePublication& cfg, Now now, TicketSource& tickets,
+                       std::function<void(FrameHandoff)> evidence)
+    : peer_(d.flow(cfg.flow), schema(d, d.flow(cfg.flow)), binding(d, in, cfg.flow), true, nullptr,
+            nullptr),
+      port_(port), ingress_(in), now_(std::move(now)), tickets_(tickets),
+      evidence_(std::move(evidence)), copied_(peer_.lane.max_record),
+      encoded_(peer_.lane.max_record) {
+    lane_.can_id = peer_.binding.can;
+    lane_.generation = peer_.binding.generation;
+    lane_.max_record = peer_.lane.max_record;
+    lane_.max_lifetime_us = cfg.lifetime_us;
+    lane_.residence_us = cfg.residence_us;
+    lane_.period_us = cfg.period_us;
+    lane_.burst = 1;
+    lane_.mode = peer_.lane.mode;
+    slot_.copy_data = copied_.data();
+    slot_.copy_capacity = uint16_t(copied_.size());
+    config_ = {&lane_,
+               &slot_,
+               1,
+               1,
+               frame_.data(),
+               uint8_t(frame_.size()),
+               [](void* ctx) { return static_cast<SampleLane*>(ctx)->now_(); },
+               this,
+               offer,
+               this};
+    checked(xlink_transport_tx_init(&tx_, &config_), "initialize transmit lane");
+}
+SampleLane::~SampleLane() {
+    xlink_transport_tx_stop(&tx_, 0, lane_.generation);
+    size_t done{};
+    // Every installed provider synchronously relinquishes caller storage.
+    xlink_transport_tx_step(&tx_, 16, &done);
+    xlink_transport_tx_deinit(&tx_);
+}
+void SampleLane::begin(SamplePublication cfg) {
+    if (request_)
+        throw std::runtime_error("sample lane busy");
+    if (cfg.payload.size() != peer_.schema.size || !cfg.count || !cfg.residence_us ||
+        cfg.period_us != lane_.period_us || cfg.residence_us != lane_.residence_us ||
+        cfg.lifetime_us != lane_.max_lifetime_us)
+        throw std::invalid_argument("sample payload or lane timing contract mismatch");
+    request_ = std::move(cfg);
+    result_ = {};
+    released_.reset();
+    admitted_ = blocked_ = false;
+    retry_ = now_();
+    deadline_ = retry_ + lane_.max_lifetime_us;
+}
+xlink_transport_offer_t SampleLane::offer(void* ctx, const xlink_transport_frame_t* in,
+                                          xlink_transport_ticket_t) noexcept try {
+    auto& self = *static_cast<SampleLane*>(ctx);
+    if (self.tickets_.serial == UINT64_MAX)
+        return XLINK_TRANSPORT_FAILED;
+    TxTicket ticket{self.tickets_.generation, ++self.tickets_.serial};
+    Frame frame;
+    frame.can = in->can_id;
+    frame.ingress = self.ingress_;
+    frame.size = in->size;
+    frame.dlc = dlc_for_size(in->size);
+    if (in->flags & XLINK_TRANSPORT_FD)
+        frame.flags |= FD;
+    std::copy_n(in->data, in->size, frame.data.begin());
+    auto now = self.now_();
+    auto result = self.port_.submit(frame, ticket, now, self.deadline_);
+    if (result.ticket != ticket)
+        return XLINK_TRANSPORT_FAILED;
+    if (result.status == SubmitStatus::DriverAccepted) {
+        ++self.result_.driver_accepted;
+        self.last_access_ = self.now_();
+    }
+    if (self.evidence_)
+        self.evidence_({ticket, self.ingress_.interface, self.peer_.flow.id, now, result.status});
+    if (result.status == SubmitStatus::DriverAccepted)
+        return XLINK_TRANSPORT_COPIED;
+    if (result.status == SubmitStatus::Busy) {
+        self.blocked_ = true;
+        self.retry_ = now + 1000; // Kernel queue pressure can coexist with a writable fd.
+        return XLINK_TRANSPORT_BUSY;
+    }
+    return XLINK_TRANSPORT_FAILED;
+} catch (...) {
+    return XLINK_TRANSPORT_FAILED;
+}
+void SampleLane::release(void* ctx, xlink_status_t status) {
+    static_cast<SampleLane*>(ctx)->released_ = status;
+}
+xlink_status_t SampleLane::submit(MonoTime now) {
+    const auto& cfg = *request_;
+    xlink_kernel_message_t message{};
+    message.source_generation = peer_.flow.source.generation;
+    message.target_generation = peer_.flow.destination.generation;
+    message.sequence = cfg.sequence + result_.locally_released;
+    message.data = cfg.payload.data();
+    message.size = uint16_t(cfg.payload.size());
+    uint16_t length{};
+    auto status =
+        xlink_transport_endpoint_encode(&peer_.endpoint, lane_.can_id, lane_.generation, &message,
+                                        0, now, encoded_.data(), encoded_.size(), &length);
+    if (status != XLINK_OK)
+        return status;
+    xlink_transport_tx_record_t record{encoded_.data(),      length,  deadline_,
+                                       XLINK_TRANSPORT_COPY, release, this};
+    return xlink_transport_tx_submit(&tx_, 0, lane_.generation, &record);
+}
+bool SampleLane::step(MonoTime now, size_t work_budget) {
+    if (!request_ || !work_budget)
+        return false;
+    if (!admitted_) {
+        if (now >= deadline_)
+            return cancel("timeout");
+        if (now < retry_)
+            return false;
+        auto status = submit(now);
+        if (status == XLINK_BUSY) {
+            // With one outstanding COPY the only other admission gates are the
+            // token bucket and transfer-ID wrap residence.
+            auto token = last_admit_ + lane_.period_us;
+            auto residence = last_access_ + lane_.residence_us;
+            retry_ = std::min(deadline_, token > now ? token : std::max(now + 1, residence));
+            return false;
+        }
+        if (status != XLINK_OK)
+            return cancel(status_name(status));
+        admitted_ = true;
+        last_admit_ = now_();
+    }
+    if (blocked_ && now >= retry_ && port_.writable()) {
+        checked(xlink_transport_tx_writable(&tx_, 0, lane_.generation), "writable");
+        blocked_ = false;
+    }
+    size_t work{};
+    checked(xlink_transport_tx_step(&tx_, work_budget, &work), "advance transmit lane");
+    if (!released_)
+        return false;
+    auto status = *released_;
+    released_.reset();
+    admitted_ = blocked_ = false;
+    if (status != XLINK_OK)
+        return cancel(status_name(status));
+    ++result_.locally_released;
+    if (result_.locally_released == request_->count) {
+        request_.reset();
+        return true;
+    }
+    retry_ = last_admit_ + lane_.period_us;
+    deadline_ = retry_ + lane_.max_lifetime_us;
+    return false;
+}
+bool SampleLane::waitingWritable() const {
+    return blocked_ && now_() >= retry_;
+}
+std::optional<MonoTime> SampleLane::nextWake() const {
+    if (!request_)
+        return {};
+    if (!admitted_)
+        return std::min(deadline_, retry_);
+    auto now = now_();
+    MonoTime wake = deadline_;
+    xlink_transport_tx_next(&tx_, now, &wake);
+    if (blocked_ && (now < retry_ || port_.writable()))
+        wake = std::min(wake, retry_);
+    return wake;
+}
+void SampleLane::quiesce() {
+    if (request_)
+        cancel("session_stopped");
+}
+bool SampleLane::cancel(std::string reason) {
+    if (admitted_) {
+        xlink_transport_tx_cancel(&tx_, 0, lane_.generation);
+        size_t done{};
+        xlink_transport_tx_step(&tx_, 16, &done);
+    }
+    request_.reset();
+    admitted_ = blocked_ = false;
+    result_.error = std::move(reason);
+    return true;
+}
 PublicationSummary publish_sample(const Deployment& d, IngressIdentity ingress,
                                   ITransportPort& port, const SamplePublication& cfg,
                                   const EmitFrame& emit, IRuntimeClock* clock) {
-    d.resolve(ingress);
-    const auto& flow = d.flow(cfg.flow);
-    const auto* schema = d.schema(flow);
-    auto binding = std::find_if(d.bindings.begin(), d.bindings.end(), [&](const ChannelBinding& b) {
-        return b.flow == flow.id && b.interface == ingress.interface;
-    });
-    if (binding != d.bindings.end() &&
-        std::count_if(d.bindings.begin(), d.bindings.end(), [&](const ChannelBinding& b) {
-            return b.flow == flow.id && b.interface == ingress.interface;
-        }) != 1)
-        throw std::invalid_argument("sample publication requires an unambiguous channel");
-    if (!schema || flow.kind != "SAMPLE" || binding == d.bindings.end() ||
-        cfg.payload.size() != schema->size || !cfg.count || !cfg.period_us || !cfg.lifetime_us ||
-        !cfg.residence_us)
-        throw std::invalid_argument("sample publication does not match the deployment");
-
-    Peer peer(flow, *schema, *binding, true, nullptr, nullptr);
-    SteadyClock steady;
-    Owner owner(port, ingress, peer, cfg, clock ? *clock : steady);
-    auto next_release = owner.now();
-    for (uint32_t sequence = 0; sequence < cfg.count; ++sequence) {
-        while (owner.now() < next_release)
-            owner.wait_until(next_release, emit);
-        auto start = owner.now();
-        owner.deadline = start + cfg.lifetime_us;
-        xlink_kernel_message_t message{};
-        message.source_generation = flow.source.generation;
-        message.target_generation = flow.destination.generation;
-        message.sequence = cfg.sequence + sequence;
-        message.data = cfg.payload.data();
-        message.size = uint16_t(cfg.payload.size());
-        uint16_t length{};
-        auto outcome = xlink_transport_endpoint_encode(
-            &peer.endpoint, binding->can, binding->generation, &message, 0, start,
-            owner.encoded.data(), owner.encoded.size(), &length);
-        xlink_transport_tx_record_t record{owner.encoded.data(), length,         owner.deadline,
-                                           XLINK_TRANSPORT_COPY, Owner::release, &owner};
-        if (outcome == XLINK_OK) {
-            outcome = xlink_transport_tx_submit(&owner.tx, 0, binding->generation, &record);
-            while (outcome == XLINK_BUSY) {
-                owner.wait_until(std::min(owner.deadline, owner.now() + 1000), emit);
-                outcome = xlink_transport_tx_submit(&owner.tx, 0, binding->generation, &record);
-            }
-        }
-        if (outcome != XLINK_OK) {
-            owner.result.error = status_name(outcome);
-            break;
-        }
-        owner.released.reset();
-        do {
-            owner.step();
-            if (owner.released)
-                break;
-            auto now = owner.now();
-            uint64_t wake;
-            if (owner.busy) {
-                owner.wait_until(std::min(owner.deadline, now + 1000), emit);
-                owner.busy = false;
-                xlink_transport_tx_writable(&owner.tx, 0, binding->generation);
-            } else if (xlink_transport_tx_next(&owner.tx, now, &wake)) {
-                owner.wait_until(wake, emit);
-            }
-        } while (!owner.released);
-        if (*owner.released != XLINK_OK) {
-            owner.result.error = status_name(*owner.released);
-            break;
-        }
-        ++owner.result.locally_released;
-        next_release = start + cfg.period_us;
-        owner.port.poll(emit, owner.now(), 32);
+    auto now = [clock] { return clock ? clock->now() : steady_us(); };
+    auto wait = [&](MonoTime wake) {
+        if (clock)
+            clock->wait_until(wake);
+        else if (auto current = now(); current < wake)
+            std::this_thread::sleep_for(std::chrono::microseconds(wake - current));
+    };
+    TicketSource tickets{new_session_id()};
+    SampleLane lane(d, ingress, port, cfg, now, tickets, {});
+    lane.begin(cfg);
+    while (!lane.step(now(), 16)) {
+        port.poll(emit, now(), 32);
+        wait(std::min(*lane.nextWake(), now() + 1000));
     }
-    owner.stop();
+    port.poll(emit, now(), 32);
+    auto result = lane.result();
     port.stopIngress();
-    auto until = owner.now() + cfg.lifetime_us;
+    auto deadline = now() + cfg.lifetime_us;
     auto drain = port.drain();
-    while (drain == DrainStatus::Pending && owner.now() < until) {
-        owner.clock.wait_until(std::min(until, owner.now() + 1000));
+    while (drain == DrainStatus::Pending && now() < deadline) {
+        wait(std::min(now() + 1000, deadline));
         drain = port.drain();
     }
-    if (drain == DrainStatus::Drained) {
-        try {
+    try {
+        if (drain == DrainStatus::Drained)
             port.close();
-        } catch (const std::exception& e) {
-            if (!owner.result.error)
-                owner.result.error = e.what();
-        }
-    } else if (!owner.result.error) {
-        owner.result.error = "driver_drain_unconfirmed";
+        else
+            throw std::runtime_error("driver_drain_unconfirmed");
+    } catch (const std::exception& e) {
+        if (!result.error)
+            result.error = e.what();
     }
-    return owner.result;
+    return result;
 }
 } // namespace studio

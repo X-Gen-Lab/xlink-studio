@@ -13,6 +13,15 @@ struct Address {
     auto operator<=>(const Address&) const = default;
 };
 
+struct NodeIdentity {
+    uint16_t domain{}, node{};
+    uint64_t generation{};
+    static NodeIdentity from(const Address& a) {
+        return {a.domain, a.node, a.generation};
+    }
+    auto operator<=>(const NodeIdentity&) const = default;
+};
+
 struct IngressIdentity {
     InterfaceId interface{};
     uint64_t link_generation{};
