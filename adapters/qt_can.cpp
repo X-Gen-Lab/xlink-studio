@@ -1,6 +1,8 @@
 #include "studio/providers.hpp"
+#include "studio/runtime/transport_port.hpp"
 #include <QCanBus>
 #include <QCanBusDevice>
+#include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QTimer>
@@ -63,7 +65,104 @@ std::unique_ptr<QCanBusDevice> open(const std::string& uri) {
         throw std::runtime_error("CAN backend did not finish connecting");
     return dev;
 }
+Frame read_frame(QCanBusDevice& dev, MonoTime now, IngressIdentity ingress) {
+    Frame f;
+    f.us = now;
+    f.ingress = ingress;
+    auto native = dev.readFrame();
+    f.can = native.frameId();
+    f.flags = native.hasExtendedFrameFormat() ? Extended : 0;
+    if (native.hasFlexibleDataRateFormat())
+        f.flags |= FD;
+    if (native.hasBitrateSwitch())
+        f.flags |= BRS;
+    if (native.hasErrorStateIndicator())
+        f.flags |= ESI;
+    if (native.hasLocalEcho())
+        f.flags |= LocalEcho;
+    if (native.frameType() == QCanBusFrame::RemoteRequestFrame)
+        f.flags |= RTR;
+    if (native.frameType() == QCanBusFrame::ErrorFrame) {
+        f.flags |= Error;
+        f.can = uint32_t(native.error());
+    }
+    auto bytes = native.payload();
+    if (bytes.size() > 64)
+        throw std::runtime_error("invalid vendor frame length");
+    f.dlc = dlc_for_size(bytes.size());
+    if (!(f.flags & RTR)) {
+        f.size = bytes.size();
+        std::copy(bytes.begin(), bytes.end(), f.data.begin());
+    }
+    return f;
+}
+class QtCanPort final : public ITransportPort {
+    PortConfig config_;
+    std::unique_ptr<QCanBusDevice> device_;
+    bool ingesting_{true};
+
+  public:
+    explicit QtCanPort(PortConfig config)
+        : config_(std::move(config)), device_(open(config_.source)) {}
+    PortCapabilities capabilities() const override {
+        return {};
+    }
+    SubmitResult submit(const Frame& f, TxTicket ticket, MonoTime now, MonoTime deadline) override {
+        if (!device_ || !ingesting_ || config_.mode != PortMode::Participant)
+            return {ticket, SubmitStatus::Denied};
+        if (now >= deadline)
+            return {ticket, SubmitStatus::Expired};
+        if (device_->state() != QCanBusDevice::ConnectedState)
+            return {ticket, SubmitStatus::Failed};
+        if (device_->framesToWrite() >= 64)
+            return {ticket, SubmitStatus::Busy};
+        if (f.size > (f.flags & FD ? 64 : 8) || f.can > 0x1fffffff ||
+            (f.flags & (RTR | Error | Gap | Tick)) || f.media.index())
+            return {ticket, SubmitStatus::Failed};
+        QCanBusFrame native(f.can,
+                            QByteArray(reinterpret_cast<const char*>(f.data.data()), f.size));
+        native.setExtendedFrameFormat(true);
+        native.setFlexibleDataRateFormat(bool(f.flags & FD));
+        native.setBitrateSwitch(bool(f.flags & BRS));
+        return {ticket,
+                device_->writeFrame(native) ? SubmitStatus::DriverAccepted : SubmitStatus::Failed};
+    }
+    void poll(const EmitFrame& emit, MonoTime now, size_t budget) override {
+        if (!device_ || !ingesting_)
+            return;
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        if (device_->state() != QCanBusDevice::ConnectedState ||
+            device_->error() != QCanBusDevice::NoError)
+            throw std::runtime_error("CAN connection interrupted: " +
+                                     device_->errorString().toStdString());
+        while (budget-- && device_->framesAvailable())
+            if (!emit(read_frame(*device_, now, config_.ingress)))
+                break;
+    }
+    void stopIngress() override {
+        ingesting_ = false;
+    }
+    DrainStatus drain() override {
+        if (!device_)
+            return DrainStatus::Drained;
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        if (device_->error() != QCanBusDevice::NoError)
+            return DrainStatus::Faulted;
+        return device_->framesToWrite() ? DrainStatus::Pending : DrainStatus::Drained;
+    }
+    void close() override {
+        if (device_) {
+            device_->disconnectDevice();
+            device_.reset();
+        }
+        ingesting_ = false;
+    }
+};
 } // namespace
+
+std::unique_ptr<ITransportPort> open_qtcan_port(const PortConfig& config) {
+    return std::make_unique<QtCanPort>(config);
+}
 void acquire_qtcan(const std::string& uri, uint32_t seconds, const EmitFrame& deliver,
                    const std::function<bool()>& stop) {
     auto dev = open(uri);
@@ -93,32 +192,7 @@ void acquire_qtcan(const std::string& uri, uint32_t seconds, const EmitFrame& de
                 continue;
             }
         }
-        auto native = dev->readFrame();
-        f.us = t.nsecsElapsed() / 1000;
-        f.can = native.frameId();
-        f.flags = native.hasExtendedFrameFormat() ? Extended : 0;
-        if (native.hasFlexibleDataRateFormat())
-            f.flags |= FD;
-        if (native.hasBitrateSwitch())
-            f.flags |= BRS;
-        if (native.hasErrorStateIndicator())
-            f.flags |= ESI;
-        if (native.hasLocalEcho())
-            f.flags |= LocalEcho;
-        if (native.frameType() == QCanBusFrame::RemoteRequestFrame)
-            f.flags |= RTR;
-        if (native.frameType() == QCanBusFrame::ErrorFrame) {
-            f.flags |= Error;
-            f.can = uint32_t(native.error());
-        }
-        auto bytes = native.payload();
-        if (bytes.size() > 64)
-            throw std::runtime_error("invalid vendor frame length");
-        f.dlc = dlc_for_size(bytes.size());
-        if (!(f.flags & RTR)) {
-            f.size = bytes.size();
-            std::copy(bytes.begin(), bytes.end(), f.data.begin());
-        }
+        f = read_frame(*dev, t.nsecsElapsed() / 1000, {});
         if (!deliver(f))
             break;
     }

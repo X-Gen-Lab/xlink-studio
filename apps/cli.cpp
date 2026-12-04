@@ -1,4 +1,5 @@
 #include "studio/providers.hpp"
+#include "studio/runtime/participant.hpp"
 #ifdef STUDIO_QT_IO
 #include <QCoreApplication>
 #endif
@@ -68,6 +69,9 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli budget --input FILE
   xlink-cli listen --interface NAME [--interface-id ID] [--project FILE] [--seconds N] [--capture NEW_DIR] [--capture-only] [--summary]
   xlink-cli send --participant --interface NAME --can-id EXTENDED_ID --data HEX [--fd]
+  xlink-cli publish-sample --participant --interface NAME --project FILE --flow ID
+                           --data HEX [--interface-id ID] [--sequence N] [--count N]
+                           --residence-us N [--period-us N] [--lifetime-us N]
   xlink-cli can-devices [--plugin NAME]
   xlink-cli analyze --session DIR
   xlink-cli pcapng --session DIR > capture.pcapng
@@ -154,6 +158,37 @@ int main(int argc, char** argv) {
             Engine validate(d);
             std::cout << Json{{"revision", d.revision}, {"flows", d.flows.size()}}.dump() << "\n";
             return 0;
+        }
+        if (cmd == "publish-sample") {
+            if (!args.take_flag("--participant") || project.empty())
+                throw std::invalid_argument(
+                    "sample publication requires --participant and --project");
+            auto source = args.take("--interface");
+            auto ingress = selected_ingress(args, d);
+            if (!ingress.interface)
+                ingress = d.ingress(1);
+            SamplePublication cfg;
+            cfg.flow = number(args.take("--flow"));
+            cfg.sequence = number(args.take("--sequence", "1"));
+            cfg.count = number(args.take("--count", "1"));
+            cfg.period_us = number(args.take("--period-us", "10000"));
+            cfg.lifetime_us = number(args.take("--lifetime-us", "100000"));
+            cfg.residence_us = number(args.take("--residence-us"));
+            cfg.payload = unhex(args.take("--data"), 4096);
+            args.done();
+            auto port = open_transport_port({source, ingress, PortMode::Participant});
+            Session observed(
+                d, [](const Observation& row) { std::cout << row.json().dump() << '\n'; });
+            auto result = publish_sample(d, ingress, *port, cfg, [&](const Frame& frame) {
+                observed.process(frame);
+                return true;
+            });
+            std::cerr << Json{{"locally_released", result.locally_released},
+                              {"driver_accepted", result.driver_accepted},
+                              {"error", result.error ? Json(*result.error) : Json(nullptr)}}
+                             .dump()
+                      << '\n';
+            return result.error ? 2 : 0;
         }
         if (cmd == "inspect" || cmd == "send") {
             bool fd = args.take_flag("--fd");

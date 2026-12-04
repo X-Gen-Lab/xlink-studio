@@ -402,8 +402,10 @@ std::string hex(const uint8_t* p, size_t n) {
     }
     return s;
 }
-Bytes unhex(const std::string& s) {
-    require(s.size() % 2 == 0 && s.size() <= 128, "expected at most 64 hex bytes");
+Bytes unhex(const std::string& s, size_t max_bytes) {
+    require(s.size() % 2 == 0, "expected pairs of hex digits");
+    if (s.size() / 2 > max_bytes)
+        throw std::invalid_argument("hex input exceeds " + std::to_string(max_bytes) + " bytes");
     Bytes out;
     for (size_t i = 0; i < s.size(); i += 2) {
         unsigned n;

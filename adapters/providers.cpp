@@ -1,4 +1,5 @@
 #include "studio/providers.hpp"
+#include "studio/runtime/transport_port.hpp"
 #include <stdexcept>
 namespace studio {
 #ifdef STUDIO_QT_IO
@@ -6,6 +7,23 @@ void acquire_qtcan(const std::string&, uint32_t, const EmitFrame&, const std::fu
 std::string submit_qtcan(const std::string&, const Frame&);
 void acquire_qt(const std::string&, uint32_t, const EmitFrame&, const std::function<bool()>&);
 #endif
+#ifdef STUDIO_SOCKETCAN
+std::unique_ptr<ITransportPort> open_socketcan_port(const PortConfig&);
+#endif
+#ifdef STUDIO_QT_IO
+std::unique_ptr<ITransportPort> open_qtcan_port(const PortConfig&);
+#endif
+std::unique_ptr<ITransportPort> open_transport_port(const PortConfig& config) {
+#ifdef STUDIO_QT_IO
+    if (config.source.starts_with("qtcan://"))
+        return open_qtcan_port(config);
+#endif
+#ifdef STUDIO_SOCKETCAN
+    if (!config.source.empty() && config.source.find("://") == std::string::npos)
+        return open_socketcan_port(config);
+#endif
+    throw std::invalid_argument("no bidirectional CAN port for " + config.source);
+}
 const std::vector<ProviderCapabilities>& providers() {
     static const std::vector<ProviderCapabilities> list = {
         {"virtual", "CAN frame", true, false, false, false},

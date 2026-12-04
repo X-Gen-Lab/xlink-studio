@@ -131,7 +131,7 @@ class DeploymentSnapshot {
 std::string content_digest(const Json&);
 Json read_json(const Path&);
 std::string hex(const uint8_t*, size_t);
-Bytes unhex(const std::string&);
+Bytes unhex(const std::string&, size_t max_bytes = 64);
 uint32_t number(const std::string&);
 uint8_t dlc_for_size(size_t);
 std::string status_name(int);
