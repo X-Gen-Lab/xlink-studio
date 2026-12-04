@@ -42,7 +42,7 @@ class Runner {
         note.swap(final_);
     }
     void start(Deployment deployment, std::string source, Path file, Path capture,
-               Simulation simulation, uint64_t seek = 0) {
+               Simulation simulation, uint64_t seek = 0, IngressIdentity ingress = {}) {
         clear();
         running = true;
         worker_ = std::jthread([=, this](std::stop_token stop) {
@@ -110,8 +110,15 @@ class Runner {
                                                          : "已恢复完整记录块 · 会话末尾不完整";
                 } else if (source == "virtual")
                     simulate(deployment, simulation, submit);
-                else
-                    acquire(source, 0, submit, [&] { return stop.stop_requested(); });
+                else {
+                    acquire(
+                        source, 0,
+                        [&](Frame f) {
+                            f.ingress = ingress;
+                            return submit(f);
+                        },
+                        [&] { return stop.stop_requested(); });
+                }
 
                 if (writer)
                     writer->finish();

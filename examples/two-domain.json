@@ -1,0 +1,173 @@
+{
+  "format": 2,
+  "revision": "two-domain-can",
+  "links": [
+    {
+      "id": 1,
+      "name": "chassis-can",
+      "generation": 17
+    },
+    {
+      "id": 2,
+      "name": "aux-can",
+      "generation": 33
+    }
+  ],
+  "interfaces": [
+    {
+      "id": 10,
+      "link": 1
+    },
+    {
+      "id": 20,
+      "link": 2
+    }
+  ],
+  "flows": [
+    {
+      "id": 70001,
+      "kind": "SAMPLE",
+      "schema": 1,
+      "version": 1,
+      "source": [
+        1,
+        257,
+        64,
+        7
+      ],
+      "destination": [
+        1,
+        258,
+        65,
+        9
+      ]
+    },
+    {
+      "id": 70002,
+      "kind": "SAMPLE",
+      "schema": 1,
+      "version": 1,
+      "source": [
+        2,
+        257,
+        64,
+        70
+      ],
+      "destination": [
+        2,
+        258,
+        65,
+        90
+      ]
+    }
+  ],
+  "bindings": [
+    {
+      "interface": 10,
+      "flow": 70001,
+      "can_id": 134218019,
+      "mode": "classic",
+      "generation": 101
+    },
+    {
+      "interface": 20,
+      "flow": 70002,
+      "can_id": 134218019,
+      "mode": "classic",
+      "generation": 102
+    }
+  ],
+  "schemas": [
+    {
+      "id": 1,
+      "version": 1,
+      "name": "velocity-i16-v1",
+      "size": 4,
+      "fields": [
+        {
+          "name": "linear_velocity",
+          "type": "i16",
+          "offset": 0,
+          "unit": "mm/s"
+        },
+        {
+          "name": "angular_velocity",
+          "type": "i16",
+          "offset": 2,
+          "unit": "mrad/s"
+        }
+      ]
+    }
+  ],
+  "devices": [
+    {
+      "name": "Host Board",
+      "uid": "host-board",
+      "runtimes": [
+        {
+          "name": "Chassis",
+          "interfaces": [
+            10
+          ],
+          "nodes": [
+            {
+              "domain": 1,
+              "id": 257,
+              "generation": 7,
+              "endpoints": [
+                64
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Aux",
+          "interfaces": [
+            20
+          ],
+          "nodes": [
+            {
+              "domain": 2,
+              "id": 257,
+              "generation": 70,
+              "endpoints": [
+                64
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Motor Board",
+      "uid": "motor-board",
+      "runtimes": [
+        {
+          "name": "Control",
+          "interfaces": [
+            10,
+            20
+          ],
+          "nodes": [
+            {
+              "domain": 1,
+              "id": 258,
+              "generation": 9,
+              "endpoints": [
+                65
+              ]
+            },
+            {
+              "domain": 2,
+              "id": 258,
+              "generation": 90,
+              "endpoints": [
+                65
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

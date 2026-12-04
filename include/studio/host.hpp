@@ -1,4 +1,5 @@
 #pragma once
+#include "studio/domain/identity.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -41,6 +42,7 @@ struct Frame {
     uint8_t dlc{}, size{};
     std::array<uint8_t, 64> data{};
     std::variant<std::monostate, StreamChunk, Datagram> media;
+    IngressIdentity ingress;
     std::span<const uint8_t> bytes() const {
         if (auto s = std::get_if<StreamChunk>(&media))
             return s->bytes;
@@ -48,10 +50,6 @@ struct Frame {
             return d->bytes;
         return {data.data(), size};
     }
-};
-struct Address {
-    uint16_t node{}, endpoint{};
-    uint64_t generation{};
 };
 struct Field {
     std::string name, type, unit;
@@ -65,27 +63,70 @@ struct Schema {
     std::string digest;
 };
 struct Flow {
-    uint32_t id{}, can{};
-    std::string mode, kind;
+    uint32_t id{};
+    std::string kind;
     uint16_t schema{}, version{};
     Address source, destination;
+};
+struct ChannelBinding {
+    uint32_t flow{}, can{};
+    InterfaceId interface{};
+    uint64_t generation{};
+    std::string mode;
+};
+struct Link {
+    LinkId id{};
+    std::string name;
     uint64_t generation{};
 };
-struct NodeProfile {
-    uint16_t node{};
-    std::string device, uid, runtime;
+struct Interface {
+    InterfaceId id{};
+    LinkId link{};
+};
+struct LogicalNode {
+    uint16_t domain{}, id{};
+    uint64_t generation{};
+    std::vector<uint16_t> endpoints;
+};
+struct DeviceRuntime {
+    std::string name;
+    std::vector<InterfaceId> interfaces;
+    std::vector<LogicalNode> nodes;
+};
+struct Device {
+    std::string name, uid;
+    std::vector<DeviceRuntime> runtimes;
 };
 struct Deployment {
     Json document;
-    uint16_t domain{};
-    std::string revision, link;
+    std::string revision;
     std::vector<Schema> schemas;
     std::vector<Flow> flows;
-    std::vector<NodeProfile> nodes;
+    std::vector<Device> devices;
+    std::vector<ChannelBinding> bindings;
+    std::vector<Link> links;
+    std::vector<Interface> interfaces;
+    bool legacy_input{};
     const Schema* schema(const Flow&) const;
+    const Flow& flow(uint32_t) const;
+    const Link& link(InterfaceId) const;
+    IngressIdentity ingress(InterfaceId) const;
+    IngressIdentity resolve(IngressIdentity) const;
+    std::string link_label() const;
     static Deployment parse(const Json&);
     static Deployment example();
     static Deployment load(const Path&);
+};
+class DeploymentSnapshot {
+  public:
+    explicit DeploymentSnapshot(Deployment deployment)
+        : deployment_(std::make_shared<const Deployment>(std::move(deployment))) {}
+    const Deployment& get() const {
+        return *deployment_;
+    }
+
+  private:
+    std::shared_ptr<const Deployment> deployment_;
 };
 std::string content_digest(const Json&);
 Json read_json(const Path&);
@@ -95,10 +136,19 @@ uint32_t number(const std::string&);
 uint8_t dlc_for_size(size_t);
 std::string status_name(int);
 Json budget(const Json&);
+enum class EvidenceOrigin { RawObservation, LocalDriver, LocalProtocolRuntime };
+
+struct Evidence {
+    EvidenceOrigin origin{EvidenceOrigin::RawObservation};
+    std::optional<ChannelIdentity> channel;
+    std::vector<RecordRef> raw_records;
+};
+
 struct Observation {
     Frame raw;
     std::string state;
     Json detail = Json::object();
+    Evidence evidence;
     Json json() const;
 };
 class Engine {

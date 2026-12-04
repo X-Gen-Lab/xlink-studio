@@ -12,7 +12,11 @@ Studio 从 `88bef76355e7fc4d0acca9612dc3daf018ea7581` 迁移至产品版本 0.2.
 | C/Python 载荷生成 | SDK 2.3 已归档旧工具。bootstrap 单独保存上游 `60d20e5:tools/xlink/idl.py`，生成时直接读取该 Git 对象。Host 运行时只链接 SDK 2.3 的产物。 |
 | Windows | 配置脚本校验 MSYS2 的 OpenSSL 3.6.5 安装包摘要，显式链接对应的 UCRT64 静态 Crypto 库。打包时携带来源与许可。安装后测试检查 PE 导入，防止使用 3.x 头文件时意外链接到其他主版本。 |
 
-## S0 实测
+## S0 原生发布验收
+
+提交 `b1633ce` 的 Ubuntu 24.04 和 Windows Server 2022 CI 均通过。Linux 同时执行 SDK、Studio、无 Qt Host 和 vcan 验证。Windows 执行 SDK、五项 MCU 归档复验、Studio、载荷编解码及清理 PATH 后的便携包测试。[S0 CI 和发布包](https://github.com/X-Gen-Lab/xlink-studio/actions/runs/47288838116)
+
+## S0 本地实测
 
 | 验证入口 | 结果与边界 |
 |---|---|
@@ -21,14 +25,14 @@ Studio 从 `88bef76355e7fc4d0acca9612dc3daf018ea7581` 迁移至产品版本 0.2.
 | Studio，Linux Headless | 关闭 GUI 及 Qt I/O 后，1/1 CTest 通过。CLI 动态依赖中无 Qt。另用上游直接安装、无来源标记的 SDK 构建并录制，归档中的提交为 null。 |
 | 历史 XCAPv2 与字段证据 | 夹具由 0.1.0 CLI 以种子 19 录制，含两轮 Compact、Classic、FD、REQUEST 和 RESPONSE。2.3 读取 39 条原始记录，可见 38 条观测，10 条完成解码。全部 JSON 观测的规范化 SHA-256 与旧版一致，2 组 RPC 被动匹配。重复分段测试另核对字段引用的是最先接纳的原始帧。[夹具](../tests/fixtures/studio-0.1.0) |
 | Linux SocketCAN | 在 QEMU 启动的 Debian 6.12.117 内核上加载 can、can-raw、can-dev、vcan，用 MTU 72 的 vcan0 运行 SDK 和 Studio 验收程序。256 B SAMPLE 分别经 76 个 Classic 帧及 6 个 FD 帧送达。Studio 实收标准帧、扩展帧、FD 帧，采集与回放逐行一致。 |
-| Windows x64 产物 | 使用原生 UCRT64 GCC 16.2、Qt 6.12.1、OpenSSL 3.6.5 生成 PE。执行环境为 Linux/Wine。Studio 4/4 CTest 通过，包含 Qt Virtual CAN 和 offscreen。另通过 Windows PE 导入检查、安装来源检查和 C11/Python 载荷生成合同。另在仅保留 Windows 系统目录的 PATH 下启动便携工作台并枚举 virtualcan。Windows 原生操作系统的验收以该提交在 windows-2022 runner 上的结果为准。 |
+| Windows x64 产物 | 使用原生 UCRT64 GCC 16.2、Qt 6.12.1、OpenSSL 3.6.5 生成 PE。执行环境为 Linux/Wine。Studio 4/4 CTest 通过，包含 Qt Virtual CAN 和 offscreen。另通过 Windows PE 导入检查、安装来源检查和 C11/Python 载荷生成合同。另在仅保留 Windows 系统目录的 PATH 下启动便携工作台并枚举 virtualcan。Windows 原生结果登记在上节。 |
 | 软件吞吐 | 同一云主机对 30 万个虚拟 Compact 样本做一次 Release 测量。纯采集 163,379 样本/秒，采集并解码 104,109 样本/秒，回放解码 177,931 样本/秒。适用条件为 8 B 输入、两个 i16 字段、关闭 UI 和逐条输出。 |
 
 ### Windows 上游测试的可移植性
 
 在 Wine / UCRT64 下直接运行上游 36 项测试，首次有 7 项未通过。五项 MCU 归档用 `sorted(Path)` 排列输入再计算哈希，Windows Python 和 POSIX Python 的路径排序不同。另有一个 CAN 向量夹具将标准管道用于二进制 I/O，以及一个反复配置和编译安装消费者的用例触及上游的 90 秒总超时。
 
-Windows 验证脚本对向量夹具启用二进制标准流，为安装消费者预留 600 秒，并把五个原始归档复验脚本交给 MSYS 的 POSIX Python 执行。向量、归档哈希、断言及 SDK 生产源均取自固定提交。UCRT64 / Wine 下 31/31 项通过，包括全部 18 项 SDK 合同、二进制管道向量及安装消费者。其余五项归档脚本均已在 Linux 完整通过。另用 MSYS 的 POSIX Python 在 Wine 中按上游函数复算 13 份归档输入，全部匹配。Wine 上 MSYS Python 启动嵌套 CMake 时返回 `Bad address`，五项脚本在 Windows 原生环境下的全链路结果仍待 runner 提供。[Windows 验证入口](../tools/verify_windows_sdk.sh)
+Windows 验证脚本对向量夹具启用二进制标准流，为安装消费者预留 600 秒，并把五个原始归档复验脚本交给 MSYS 的 POSIX Python 执行。向量、归档哈希、断言及 SDK 生产源均取自固定提交。UCRT64 / Wine 下 31/31 项通过，包括全部 18 项 SDK 合同、二进制管道向量及安装消费者。其余五项归档脚本均已在 Linux 完整通过。另用 MSYS 的 POSIX Python 在 Wine 中按上游函数复算 13 份归档输入，全部匹配。Wine 上 MSYS Python 启动嵌套 CMake 时返回 `Bad address`，五项脚本在 后续 Windows 原生 runner 完成全链路复验。[Windows 验证入口](../tools/verify_windows_sdk.sh)
 
 ### 复验命令
 

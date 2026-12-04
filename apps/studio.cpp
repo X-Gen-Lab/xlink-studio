@@ -21,8 +21,12 @@ class Studio : public QMainWindow {
         scope_->clear();
     }
     void bind_chart(Scope* chart) {
-        chart->select(signal_->currentData().toUInt(),
-                      signal_->currentText().section(" / ", 1).toStdString());
+        auto selected = signal_->currentData().toList();
+        if (selected.size() == 3)
+            chart->select(selected[0].toUInt(), selected[1].toUInt(),
+                          selected[2].toString().toStdString());
+        else
+            chart->select(0, 0, {});
     }
     QTableView* table_{};
     QTreeWidget* topology_{};
@@ -76,53 +80,47 @@ class Studio : public QMainWindow {
     void projection(const Deployment& d) {
         network_->clear();
         topology_->clear();
-        std::map<unsigned, const NodeProfile*> profiles;
-        for (auto& n : d.nodes)
-            profiles[n.node] = &n;
-        std::map<std::pair<std::string, std::string>, QTreeWidgetItem*> devices;
-        std::map<std::tuple<std::string, std::string, std::string>, QTreeWidgetItem*> runtimes;
-        std::map<unsigned, QTreeWidgetItem*> nodes;
-        std::set<std::pair<unsigned, unsigned>> endpoints;
-        for (auto& flow : d.flows)
-            for (auto address : {flow.source, flow.destination}) {
-                auto& node = nodes[address.node];
-                if (!node) {
-                    auto it = profiles.find(address.node);
-                    bool known = it != profiles.end();
-                    std::string group = known ? it->second->device : "物理设备待关联",
-                                uid = known ? it->second->uid : "",
-                                runtime = known ? it->second->runtime : "执行域未知";
-                    auto& device = devices[{group, uid}];
-                    if (!device)
-                        device = new QTreeWidgetItem(
-                            topology_, {qs(group), uid.empty() ? "UID 未提供" : qs(uid)});
-                    auto& rt = runtimes[{group, uid, runtime}];
-                    if (!rt)
-                        rt = new QTreeWidgetItem(device, {qs(runtime), "Runtime"});
-                    node = new QTreeWidgetItem(
-                        rt, {QString("Node %1 / %2").arg(d.domain).arg(address.node),
-                             QString("部署代次 %1").arg(address.generation)});
+        for (const auto& device : d.devices) {
+            auto* device_item = new QTreeWidgetItem(
+                topology_, {device.name.empty() ? "物理设备待关联" : qs(device.name),
+                            device.uid.empty() ? "UID 未提供" : qs(device.uid)});
+            for (const auto& runtime : device.runtimes) {
+                auto* runtime_item = new QTreeWidgetItem(
+                    device_item,
+                    {runtime.name.empty() ? "执行域未知" : qs(runtime.name), "Runtime"});
+                for (const auto& node : runtime.nodes) {
+                    auto* node_item = new QTreeWidgetItem(
+                        runtime_item, {QString("Node %1 / %2").arg(node.domain).arg(node.id),
+                                       node.generation ? QString("部署代次 %1").arg(node.generation)
+                                                       : QString("部署代次未知")});
+                    for (auto endpoint : node.endpoints)
+                        new QTreeWidgetItem(node_item, {QString("Endpoint %1").arg(endpoint)});
                 }
-                if (endpoints.emplace(address.node, address.endpoint).second)
-                    new QTreeWidgetItem(
-                        node, {QString("Endpoint %1").arg(address.endpoint), qs(flow.kind)});
             }
+        }
         topology_->expandToDepth(2);
         device_->clear();
         device_rows_.clear();
         signal_->clear();
-        for (auto& f : d.flows) {
+        for (auto& binding : d.bindings) {
+            const auto& f = d.flow(binding.flow);
             const Schema* s = d.schema(f);
-            auto row = new QTreeWidgetItem(
-                network_, {qs(d.link), QString::number(f.id), qs(f.mode),
-                           QString("%1 → %2").arg(f.source.node).arg(f.destination.node),
-                           s ? qs(s->name) : "未知"});
+            auto row = new QTreeWidgetItem(network_, {qs(d.link(binding.interface).name) +
+                                                          QString(" / %1").arg(binding.interface),
+                                                      QString::number(f.id), qs(binding.mode),
+                                                      QString("%1:%2 → %3:%4")
+                                                          .arg(f.source.domain)
+                                                          .arg(f.source.node)
+                                                          .arg(f.destination.domain)
+                                                          .arg(f.destination.node),
+                                                      s ? qs(s->name) : "未知"});
             row->setToolTip(0, "身份来源：部署清单");
             if (s)
                 for (auto& field : s->fields) {
                     QString key = QString::number(f.id) + " / " + qs(field.name);
-                    if (signal_->findText(key) < 0)
-                        signal_->addItem(key, f.id);
+                    if (!d.legacy_input)
+                        key.prepend(QString("%1 / ").arg(binding.interface));
+                    signal_->addItem(key, QVariantList{binding.interface, f.id, qs(field.name)});
                 }
         }
         clear_charts();
@@ -132,6 +130,22 @@ class Studio : public QMainWindow {
             network_->resizeColumnToContents(i);
     }
     void launch(std::string source, Deployment d, Simulation sim = {}, uint64_t seek = 0) {
+        IngressIdentity ingress;
+        if (source != "virtual" && source != "replay" && !d.legacy_input) {
+            auto id = d.interfaces.front().id;
+            if (d.interfaces.size() > 1) {
+                QStringList choices;
+                for (auto& iface : d.interfaces)
+                    choices << QString("%1 / %2").arg(iface.id).arg(qs(d.link(iface.id).name));
+                bool ok{};
+                auto selected =
+                    QInputDialog::getItem(this, "选择部署接口", qs(source), choices, 0, false, &ok);
+                if (!ok)
+                    return;
+                id = d.interfaces.at(choices.indexOf(selected)).id;
+            }
+            ingress = d.ingress(id);
+        }
         runner_.clear();
         traffic_.clear();
         fields_->clear();
@@ -140,10 +154,10 @@ class Studio : public QMainWindow {
         scope_->clear();
         projection(d);
         source_ = source;
-        connection_->setText(qs(source + "  /  " + d.link));
+        connection_->setText(qs(source + "  /  " + d.link_label()));
         status_->setText("运行中");
         auto dest = source == "replay" ? Path{} : capture_;
-        runner_.start(d, source, replay_, dest, sim, seek);
+        runner_.start(d, source, replay_, dest, sim, seek, ingress);
         if (source != "replay")
             capture_.clear();
     }
@@ -228,6 +242,8 @@ class Studio : public QMainWindow {
             for (auto& f : j.at("fields")) {
                 std::string key = std::to_string(j.at("flow").get<unsigned>()) + "/" +
                                   f.at("name").get<std::string>();
+                if (o.raw.ingress.interface)
+                    key = std::to_string(o.raw.ingress.interface) + " / " + key;
                 auto& item = device_rows_[key];
                 if (!item)
                     item = new QTreeWidgetItem(device_);
@@ -304,9 +320,13 @@ class Studio : public QMainWindow {
             if (!ok || uri.isEmpty())
                 return;
             auto j = project_.document;
-            if (!uri.startsWith("qtcan://") || !explicit_project_)
+            if (!uri.startsWith("qtcan://") || !explicit_project_) {
                 j["flows"] = Json::array();
-            j["link"] = uri.toStdString();
+                if (j.at("format") == 2)
+                    j["bindings"] = Json::array();
+            }
+            if (j.at("format") == 1)
+                j["link"] = uri.toStdString();
             launch(uri.toStdString(), Deployment::parse(j));
         });
 #endif
@@ -322,6 +342,8 @@ class Studio : public QMainWindow {
             if (!explicit_project_) {
                 auto j = d.document;
                 j["flows"] = Json::array();
+                if (j.at("format") == 2)
+                    j["bindings"] = Json::array();
                 d = Deployment::parse(j);
             }
             launch(name.toStdString(), d);
@@ -594,6 +616,26 @@ class Studio : public QMainWindow {
         connect(&timer_, &QTimer::timeout, this, [&] { drain(); });
         timer_.start(33);
     }
+    bool multi_interface_self_test(const Path& project) {
+        auto d = Deployment::load(project);
+        launch("virtual", d);
+        QElapsedTimer t;
+        t.start();
+        while (runner_.running && t.elapsed() < 5000) {
+            QApplication::processEvents();
+            QThread::msleep(5);
+        }
+        drain();
+        if (runner_.running || network_->topLevelItemCount() != 2 || device_rows_.size() != 4)
+            return false;
+        std::set<InterfaceId> decoded;
+        for (int i = 0; i < traffic_.rowCount(); ++i) {
+            const auto& row = traffic_.at(i);
+            if (row.state == "decoded" && row.evidence.channel)
+                decoded.insert(row.evidence.channel->ingress.interface);
+        }
+        return decoded == std::set<InterfaceId>{10, 20};
+    }
     bool self_test() {
         count_->setValue(2);
         start_sim();
@@ -618,5 +660,8 @@ int main(int argc, char** argv) {
     w.show();
     if (app.arguments().contains("--self-test"))
         return w.self_test() ? 0 : 1;
+    auto args = app.arguments();
+    if (args.size() == 3 && args[1] == "--multi-interface-self-test")
+        return w.multi_interface_self_test(QFileInfo(args[2]).filesystemFilePath()) ? 0 : 1;
     return app.exec();
 }

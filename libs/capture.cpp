@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <deque>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <openssl/rand.h>
 #include <sqlite3.h>
@@ -13,7 +14,8 @@ namespace {
 constexpr size_t block_records = 256, queue_limit = 8192,
                  block_limit = block_records * (65535 + 160);
 constexpr char legacy_signature[] = "XCAPv1\r\n";
-constexpr char signature[] = "XCAPv2\r\n";
+constexpr char v2_signature[] = "XCAPv2\r\n";
+constexpr char signature[] = "XCAPv3\r\n";
 void put(Bytes& b, uint64_t value, unsigned width) {
     for (unsigned i = 0; i < width; i++)
         b.push_back(uint8_t(value >> (8 * i)));
@@ -48,6 +50,8 @@ void write(std::ofstream& f, const Bytes& b) {
 void pack(Bytes& bytes, const Frame& f) {
     put(bytes, f.id, 8);
     put(bytes, f.us, 8);
+    put(bytes, f.ingress.interface, 2);
+    put(bytes, f.ingress.link_generation, 8);
     put(bytes, f.can, 4);
     put(bytes, f.lost, 4);
     put(bytes, f.flags | (f.media.index() << 14), 2);
@@ -65,10 +69,14 @@ void pack(Bytes& bytes, const Frame& f) {
         bytes.insert(bytes.end(), data.begin(), data.end());
     }
 }
-Frame unpack(const Bytes& bytes, size_t& at, bool legacy) {
+Frame unpack(const Bytes& bytes, size_t& at, unsigned version) {
     Frame f;
     f.id = take(bytes, at, 8);
     f.us = take(bytes, at, 8);
+    if (version == 3) {
+        f.ingress.interface = take(bytes, at, 2);
+        f.ingress.link_generation = take(bytes, at, 8);
+    }
     f.can = take(bytes, at, 4);
     f.lost = take(bytes, at, 4);
     f.flags = take(bytes, at, 2);
@@ -81,7 +89,7 @@ Frame unpack(const Bytes& bytes, size_t& at, bool legacy) {
     unsigned media = f.flags >> 14;
     f.flags &= 0x3fff;
     if (media) {
-        if (legacy || media > 2 || f.size || f.flags)
+        if (version == 1 || media > 2 || f.size || f.flags)
             throw std::runtime_error("invalid capture media");
         size_t n = take(bytes, at, 2);
         Datagram d;
@@ -137,7 +145,7 @@ struct Index {
 };
 } // namespace
 struct Recorder::State {
-    Path dir;
+    std::map<InterfaceId, uint64_t> generations;
     Index index;
     std::ofstream file;
     std::mutex mutex;
@@ -147,7 +155,9 @@ struct Recorder::State {
     bool stopping{}, clean{};
     std::exception_ptr error;
     std::thread worker;
-    State(const Path& p, const Deployment& d, const std::string& source) : dir(p) {
+    State(const Path& p, const Deployment& d, const std::string& source) {
+        for (const auto& iface : d.interfaces)
+            generations.emplace(iface.id, d.ingress(iface.id).link_generation);
         if (!std::filesystem::create_directory(p))
             throw std::runtime_error("capture path already exists");
         std::ofstream manifest(p / "manifest.json");
@@ -155,11 +165,11 @@ struct Recorder::State {
         std::array<uint8_t, 16> session_id{};
         if (RAND_bytes(session_id.data(), session_id.size()) != 1)
             throw std::runtime_error("session identity unavailable");
-        manifest << Json{{"format", 1},
+        manifest << Json{{"format", 3},
                          {"session_id", hex(session_id.data(), session_id.size())},
                          {"source", source},
                          {"connection", 1},
-                         {"interface", 1},
+                         {"record_file", "records.xcap"},
                          {"clock", source == "virtual" ? "virtual-us" : "host-monotonic-us"},
                          {"deploy_sha256", content_digest(d.document)},
                          {"studio_version", build::version},
@@ -169,8 +179,8 @@ struct Recorder::State {
                          {"deployment", d.document}}
                         .dump();
         manifest.close();
-        index.open(dir);
-        file.open(p / "frames.xcap", std::ios::binary);
+        index.open(p);
+        file.open(p / "records.xcap", std::ios::binary);
         file.exceptions(std::ios::badbit | std::ios::failbit);
         file.write(signature, 8);
         file.flush();
@@ -249,6 +259,13 @@ void Recorder::append(Frame f) {
          std::get<Datagram>(f.media).sender.size() > 127))
         throw std::invalid_argument("bad frame size");
     auto& s = *state_;
+    if (f.ingress.interface) {
+        auto expected = s.generations.find(f.ingress.interface);
+        if (expected == s.generations.end() || expected->second != f.ingress.link_generation)
+            throw std::invalid_argument("frame scope differs from the capture deployment");
+    } else if (f.ingress.link_generation || !(f.flags & Tick)) {
+        throw std::invalid_argument("capture frame requires an interface identity");
+    }
     std::unique_lock lock(s.mutex);
     s.cv.wait(lock, [&] {
         return s.stopping || (s.queue.size() < queue_limit &&
@@ -274,21 +291,29 @@ struct Replay::State {
     std::ifstream file;
     std::vector<Frame> batch;
     size_t cursor{};
-    bool ended{}, legacy{};
+    bool ended{};
+    unsigned version{};
     uint64_t last_us{};
-    explicit State(const Path& p) : file(p / "frames.xcap", std::ios::binary) {
+    explicit State(const Path& p) {
         auto manifest = read_json(p / "manifest.json");
-        if (manifest.at("format") != 1)
+        const auto& format = manifest.at("format");
+        if (format != 1 && format != 3)
             throw std::runtime_error("unknown capture version");
-        if (manifest.contains("deploy_sha256") &&
+        if ((format == 3 || manifest.contains("deploy_sha256")) &&
             manifest.at("deploy_sha256") != content_digest(manifest.at("deployment")))
             throw std::runtime_error("deployment snapshot digest mismatch");
         deployment = Deployment::parse(manifest.at("deployment"));
+        file.open(p / (format == 3 ? "records.xcap" : "frames.xcap"), std::ios::binary);
         char magic[8];
         if (!file.read(magic, 8))
             throw std::runtime_error("incomplete XCAP signature");
-        legacy = std::equal(magic, magic + 8, legacy_signature);
-        if (!legacy && !std::equal(magic, magic + 8, signature))
+        if (format == 3 && std::equal(magic, magic + 8, signature))
+            version = 3;
+        else if (format == 1 && std::equal(magic, magic + 8, v2_signature))
+            version = 2;
+        else if (format == 1 && std::equal(magic, magic + 8, legacy_signature))
+            version = 1;
+        else
             throw std::runtime_error("invalid XCAP signature");
     }
     void block() {
@@ -306,7 +331,8 @@ struct Replay::State {
             ended = true;
             return;
         }
-        if (!count || count > block_records || size < count * 28 || size > block_limit)
+        if (!count || count > block_records || size < count * (version == 3 ? 38 : 28) ||
+            size > block_limit)
             throw std::runtime_error("invalid XCAP block header");
         Bytes data(size);
         if (!file.read(reinterpret_cast<char*>(data.data()), size)) {
@@ -319,7 +345,11 @@ struct Replay::State {
         cursor = 0;
         pos = 0;
         for (unsigned i = 0; i < count; i++) {
-            auto f = unpack(data, pos, legacy);
+            auto f = unpack(data, pos, version);
+            if (version == 3 && !(f.flags & Tick) && !f.ingress.interface)
+                throw std::runtime_error("XCAPv3 record missing interface");
+            if (!(f.flags & Tick) || f.ingress.interface || f.ingress.link_generation)
+                deployment.resolve(f.ingress);
             if (f.id != info.frames + i + 1 || f.us < last_us)
                 throw std::runtime_error("invalid XCAP order");
             batch.push_back(f);

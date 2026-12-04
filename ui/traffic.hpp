@@ -19,12 +19,13 @@ class Traffic : public QAbstractTableModel {
         return int(rows_.size());
     }
     int columnCount(const QModelIndex& = {}) const override {
-        return 6;
+        return 7;
     }
     QVariant headerData(int c, Qt::Orientation side, int role) const override {
         if (side != Qt::Horizontal || role != Qt::DisplayRole)
             return {};
-        const char* names[] = {"记录", "接收时间 · s", "CAN ID", "DLC", "解析状态", "数据 · HEX"};
+        const char* names[] = {"记录",     "接收时间 · s", "CAN ID", "DLC",
+                               "解析状态", "数据 · HEX",   "接口"};
         return QString::fromUtf8(names[c]);
     }
     QVariant data(const QModelIndex& i, int role) const override {
@@ -46,6 +47,8 @@ class Traffic : public QAbstractTableModel {
             return o.raw.dlc;
         case 4:
             return qs(o.state);
+        case 6:
+            return o.raw.ingress.interface ? QVariant(o.raw.ingress.interface) : QVariant{};
         default: {
             auto bytes = o.raw.bytes();
             return qs(hex(bytes.data(), std::min<size_t>(bytes.size(), 64))).toUpper();
@@ -90,17 +93,20 @@ class Scope : public QWidget {
     };
     std::deque<Point> points_;
     std::string name_, unit_;
+    InterfaceId interface_{};
     uint32_t flow_{};
 
   public:
-    void select(uint32_t flow, std::string name) {
+    void select(InterfaceId interface, uint32_t flow, std::string name) {
+        interface_ = interface;
         flow_ = flow;
         name_ = std::move(name);
         points_.clear();
         update();
     }
     void append(const Observation& o) {
-        if (!o.detail.contains("fields") || o.detail.at("flow") != flow_)
+        auto interface = o.raw.ingress.interface ? o.raw.ingress.interface : 1;
+        if (interface != interface_ || !o.detail.contains("fields") || o.detail.at("flow") != flow_)
             return;
         for (auto& f : o.detail["fields"])
             if (f.at("name") == name_) {

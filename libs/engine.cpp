@@ -9,7 +9,7 @@ namespace studio {
 namespace {
 struct Span {
     uint16_t start, size;
-    uint64_t record;
+    RecordRef record;
     uint8_t physical;
 };
 struct Decoder {
@@ -23,16 +23,17 @@ struct Decoder {
     Observation* output{};
     unsigned payload_offset{};
     uint16_t evidence_record_size{};
-    Decoder(const Flow& f, const Schema& s, uint16_t domain)
-        : peer(f, s, domain, false, receive, this), buffer(peer.lane.max_record) {
+    IngressIdentity last_ingress;
+    Decoder(const Flow& f, const Schema& s, const ChannelBinding& channel)
+        : peer(f, s, channel, false, receive, this), buffer(peer.lane.max_record) {
         slot.data = buffer.data();
         slot.capacity = uint16_t(buffer.size());
-        config = {&peer.lane, &slot, accept, this, 1, 1, 1};
+        config = {&peer.lane, &slot, accept, this, channel.interface, 1, 1};
         checked(xlink_transport_rx_init(&rx, &config), "initialize analysis receiver");
     }
     ~Decoder() {
         if (bound)
-            xlink_transport_rx_close(&rx, peer.flow.can, peer.flow.generation);
+            xlink_transport_rx_close(&rx, peer.binding.can, peer.binding.generation);
         xlink_transport_rx_deinit(&rx);
     }
     static xlink_status_t accept(void* p, const xlink_transport_rx_record_t* r) {
@@ -55,6 +56,8 @@ struct Decoder {
         auto& out = *d.output;
         auto& j = out.detail;
         out.state = "decoded";
+        out.evidence.origin = EvidenceOrigin::LocalProtocolRuntime;
+        out.evidence.raw_records.clear();
         j["sequence"] = m->sequence;
         j["source_time_us"] = nullptr;
         if (m->rpc) {
@@ -66,8 +69,10 @@ struct Decoder {
         j["schema_sha256"] = d.peer.schema.digest;
         j["fields"] = Json::array();
         j["source_records"] = Json::array();
-        for (auto& [offset, ref] : d.spans)
-            j["source_records"].push_back(ref.record);
+        for (auto& [offset, ref] : d.spans) {
+            j["source_records"].push_back(ref.record.record);
+            out.evidence.raw_records.push_back(ref.record);
+        }
         for (auto& f : d.peer.schema.fields) {
             unsigned n = f.type == "u8" ? 1 : f.type == "u16" || f.type == "i16" ? 2 : 4;
             uint32_t raw{};
@@ -82,7 +87,7 @@ struct Decoder {
                 auto first = std::max<unsigned>(begin, offset),
                      last = std::min<unsigned>(end, offset + r.size);
                 if (first < last)
-                    refs.push_back({{"record", r.record},
+                    refs.push_back({{"record", r.record.record},
                                     {"offset", r.physical + first - offset},
                                     {"length", last - first}});
             }
@@ -96,6 +101,8 @@ struct Decoder {
     void feed(Observation& o) {
         auto& f = o.raw;
         auto& mapping = peer.flow;
+        auto& binding = peer.binding;
+        last_ingress = f.ingress;
         o.detail = {
             {"flow", mapping.id},
             {"kind", mapping.kind},
@@ -103,11 +110,15 @@ struct Decoder {
             {"source_generation", mapping.source.generation},
             {"destination_node", mapping.destination.node},
             {"destination_generation", mapping.destination.generation},
-            {"identity_basis", mapping.mode == "compact" ? "deployment" : "wire + deployment"}};
+            {"identity_basis", binding.mode == "compact" ? "deployment" : "wire + deployment"}};
+        if (f.ingress.interface) {
+            o.detail["domain"] = mapping.source.domain;
+            o.evidence.channel = ChannelIdentity{f.ingress, binding.can, binding.generation};
+        }
         if (!bound) {
             // The observer owns a new isolated analysis context, with no old local buffers.
             xlink_transport_barrier_t barrier{0, true, true, true};
-            checked(xlink_transport_rx_bind(&rx, f.can, mapping.generation, &barrier, f.us),
+            checked(xlink_transport_rx_bind(&rx, f.can, binding.generation, &barrier, f.us),
                     "bind analysis receiver");
             bound = true;
         }
@@ -123,7 +134,7 @@ struct Decoder {
             // occurs in step() below, after their references are available.
             if (peer.lane.mode == XLINK_TRANSPORT_COMPACT) {
                 spans.clear();
-                spans.emplace(0, Span{0, f.size, f.id, 0});
+                spans.emplace(0, Span{0, f.size, {f.id, f.ingress}, 0});
             } else {
                 xlink_transport_segment_t seg{};
                 checked(xlink_transport_segment_decode(xlink_transport_mtu(peer.lane.mode),
@@ -134,8 +145,9 @@ struct Decoder {
                     spans.clear();
                     evidence_record_size = seg.total;
                 }
-                spans.emplace(seg.offset,
-                              Span{seg.offset, seg.size, f.id, XLINK_TRANSPORT_SEGMENT_HEADER});
+                spans.emplace(
+                    seg.offset,
+                    Span{seg.offset, seg.size, {f.id, f.ingress}, XLINK_TRANSPORT_SEGMENT_HEADER});
             }
             o.state = "segment";
             size_t worked{};
@@ -148,30 +160,39 @@ struct Decoder {
 };
 } // namespace
 struct Engine::State {
-    Deployment deployment;
-    std::map<uint32_t, std::unique_ptr<Decoder>> lanes;
+    using Lane = std::pair<InterfaceId, uint32_t>;
+    DeploymentSnapshot snapshot;
+    std::map<Lane, std::unique_ptr<Decoder>> lanes;
     uint64_t now{};
-    explicit State(Deployment d) : deployment(std::move(d)) {
+    explicit State(Deployment d) : snapshot(std::move(d)) {
         reset();
     }
-    void reset() {
-        lanes.clear();
-        for (auto& f : deployment.flows)
+    void reset(InterfaceId interface = 0) {
+        const auto& deployment = snapshot.get();
+        if (!interface)
+            lanes.clear();
+        for (const auto& binding : deployment.bindings) {
+            if (interface && interface != binding.interface)
+                continue;
+            const auto& f = deployment.flow(binding.flow);
             if (auto s = deployment.schema(f))
-                lanes.emplace(f.can, std::make_unique<Decoder>(f, *s, deployment.domain));
+                lanes.insert_or_assign({binding.interface, binding.can},
+                                       std::make_unique<Decoder>(f, *s, binding));
+        }
     }
 };
 Engine::Engine(Deployment d) : state_(std::make_unique<State>(std::move(d))) {}
 Engine::~Engine() = default;
 const Deployment& Engine::deployment() const {
-    return state_->deployment;
+    return state_->snapshot.get();
 }
 std::vector<Observation> Engine::advance(uint64_t now) {
     if (now < state_->now)
         throw std::invalid_argument("non-monotonic clock");
     state_->now = now;
     std::vector<Observation> events;
-    for (auto& [can, d] : state_->lanes) {
+    for (auto& [lane, d] : state_->lanes) {
+        auto can = lane.second;
         uint32_t id;
         uint64_t wake;
         if (xlink_transport_rx_next(&d->rx, now, &id, &wake) && wake <= now) {
@@ -181,10 +202,17 @@ std::vector<Observation> Engine::advance(uint64_t now) {
                 f.flags = Tick;
                 f.us = now;
                 f.can = can;
+                f.ingress = d->last_ingress;
                 Observation event{f, "timeout"};
+                event.evidence.origin = EvidenceOrigin::LocalProtocolRuntime;
+                if (f.ingress.interface)
+                    event.evidence.channel =
+                        ChannelIdentity{f.ingress, can, d->peer.binding.generation};
                 event.detail["source_records"] = Json::array();
-                for (auto& [off, ref] : d->spans)
-                    event.detail["source_records"].push_back(ref.record);
+                for (auto& [off, ref] : d->spans) {
+                    event.detail["source_records"].push_back(ref.record.record);
+                    event.evidence.raw_records.push_back(ref.record);
+                }
                 events.push_back(std::move(event));
                 d->spans.clear();
             }
@@ -195,14 +223,18 @@ std::vector<Observation> Engine::advance(uint64_t now) {
 Observation Engine::ingest(const Frame& f) {
     if (f.size > 64 || f.us < state_->now)
         throw std::invalid_argument("invalid frame or time");
+    bool global_tick = (f.flags & Tick) != 0 && !f.ingress.interface && !f.ingress.link_generation;
+    auto ingress = global_tick ? IngressIdentity{} : deployment().resolve(f.ingress);
     state_->now = f.us;
     Observation o{f, "unmapped"};
+    if (f.id)
+        o.evidence.raw_records.push_back({f.id, f.ingress});
     if (f.media.index()) {
         o.state = std::holds_alternative<Datagram>(f.media) ? "raw_datagram" : "raw_bytes";
         return o;
     }
     if (f.flags & Gap) {
-        state_->reset();
+        state_->reset(ingress.interface);
         o.state = "capture_gap";
         return o;
     }
@@ -212,19 +244,20 @@ Observation Engine::ingest(const Frame& f) {
     }
     if (f.flags & LocalTx) {
         o.state = "driver_accepted";
+        o.evidence.origin = EvidenceOrigin::LocalDriver;
         return o;
     }
     if (!(f.flags & Extended) || f.flags & (RTR | Error)) {
         o.state = "raw";
         return o;
     }
-    auto found = state_->lanes.find(f.can);
+    auto found = state_->lanes.find({ingress.interface, f.can});
     if (found != state_->lanes.end()) {
         found->second->feed(o);
         return o;
     }
-    for (auto& flow : deployment().flows)
-        if (flow.can == f.can) {
+    for (auto& binding : deployment().bindings)
+        if (binding.interface == ingress.interface && binding.can == f.can) {
             o.state = "unknown_schema";
             break;
         }

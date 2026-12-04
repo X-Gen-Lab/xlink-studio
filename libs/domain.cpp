@@ -1,5 +1,6 @@
 #include "default.hpp"
 #include "studio/host.hpp"
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <fstream>
@@ -7,6 +8,7 @@
 #include <openssl/evp.h>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <xlink/codec/compact.h>
 #include <xlink/transport/budget.h>
 namespace studio {
@@ -36,11 +38,13 @@ Json read_json(const Path& p) {
     std::ifstream file(p);
     return Json::parse(file);
 }
-static Address address(const Json& a) {
-    require(a.is_array() && a.size() == 3, "address requires node, endpoint and generation");
-    Address v{uint16_t(bounded(a.at(0), 65535)), uint16_t(bounded(a.at(1), 65535)),
-              bounded(a.at(2), UINT64_MAX)};
-    require(v.node && v.endpoint && v.generation, "inactive address");
+static Address address(const Json& a, uint16_t legacy_domain) {
+    size_t first = legacy_domain ? 0 : 1;
+    require(a.is_array() && a.size() == first + 3, "invalid endpoint identity");
+    Address v{uint16_t(bounded(a.at(first), UINT16_MAX)),
+              uint16_t(bounded(a.at(first + 1), UINT16_MAX)), bounded(a.at(first + 2), UINT64_MAX),
+              legacy_domain ? legacy_domain : uint16_t(bounded(a.at(0), UINT16_MAX))};
+    require(v.domain && v.node && v.endpoint && v.generation, "inactive address");
     return v;
 }
 Deployment Deployment::parse(const Json& j) {
@@ -48,11 +52,40 @@ Deployment Deployment::parse(const Json& j) {
         throw std::invalid_argument("deployment exceeds capture snapshot budget");
     Deployment d;
     d.document = j;
-    require(j.at("format") == 1, "unsupported deployment format");
-    d.domain = bounded(j.at("domain"), 65535);
-    require(d.domain > 0, "invalid domain");
+    d.legacy_input = j.at("format") == 1;
+    require(d.legacy_input || j.at("format") == 2, "unsupported deployment format");
+    uint16_t legacy_domain{};
+    if (d.legacy_input) {
+        legacy_domain = bounded(j.at("domain"), UINT16_MAX);
+        require(legacy_domain != 0, "invalid domain");
+        d.links.push_back({1, j.at("link"), 1});
+        d.interfaces.push_back({1, 1});
+    } else {
+        const auto& links = j.at("links");
+        const auto& interfaces = j.at("interfaces");
+        require(links.is_array() && !links.empty() && links.size() <= 256 &&
+                    interfaces.is_array() && !interfaces.empty() && interfaces.size() <= 256,
+                "invalid link or interface inventory");
+        std::set<LinkId> link_ids;
+        for (const auto& item : links) {
+            Link link{LinkId(bounded(item.at("id"), UINT16_MAX)), item.at("name"),
+                      bounded(item.at("generation"), UINT64_MAX)};
+            require(link.id && link.generation && !link.name.empty() &&
+                        link_ids.insert(link.id).second,
+                    "invalid or duplicate link");
+            d.links.push_back(std::move(link));
+        }
+        std::set<InterfaceId> interface_ids;
+        for (const auto& item : interfaces) {
+            Interface iface{InterfaceId(bounded(item.at("id"), UINT16_MAX)),
+                            LinkId(bounded(item.at("link"), UINT16_MAX))};
+            require(iface.id && link_ids.contains(iface.link) &&
+                        interface_ids.insert(iface.id).second,
+                    "invalid or duplicate interface");
+            d.interfaces.push_back(iface);
+        }
+    }
     d.revision = j.at("revision");
-    d.link = j.at("link");
     const auto& schemas = j.at("schemas");
     const auto& flows = j.at("flows");
     require(schemas.is_array() && flows.is_array() && schemas.size() <= 256 && flows.size() <= 256,
@@ -89,36 +122,63 @@ Deployment Deployment::parse(const Json& j) {
         v.digest = content_digest(s);
         d.schemas.push_back(std::move(v));
     }
-    std::set<uint32_t> ids, channels;
+    std::set<uint32_t> ids;
+    std::map<std::pair<uint16_t, uint16_t>, uint64_t> generations;
+    Json bindings = d.legacy_input ? Json::array() : j.at("bindings");
     for (const auto& item : flows) {
         Flow f;
         f.id = bounded(item.at("id"), UINT32_MAX);
-        f.can = bounded(item.at("can_id"), 0x1fffffff);
         if (item.contains("requires")) {
             const auto& requirements = item.at("requires");
             require(requirements.is_array(), "expected requirements list");
             for (auto& entry : requirements)
                 require(entry == "trusted-link", "unsupported M3 requirement");
         }
-        f.mode = item.at("mode");
         f.kind = item.at("kind");
         f.schema = bounded(item.at("schema"), 65535);
         f.version = bounded(item.at("version"), 65535);
-        f.source = address(item.at("source"));
-        f.destination = address(item.at("destination"));
-        f.generation = bounded(item.at("generation"), UINT64_MAX);
-        require(f.id && f.generation && ids.insert(f.id).second && channels.insert(f.can).second,
-                "invalid or conflicting mapping");
-        require(f.mode == "compact" || f.mode == "classic" || f.mode == "fd", "unknown binding");
+        f.source = address(item.at("source"), legacy_domain);
+        f.destination = address(item.at("destination"), legacy_domain);
+        require(f.id && ids.insert(f.id).second, "invalid or duplicate flow");
         require(f.kind == "SAMPLE" || f.kind == "REQUEST" || f.kind == "RESPONSE",
                 "unsupported M3 kind");
+        for (auto endpoint : {f.source, f.destination}) {
+            auto [entry, inserted] =
+                generations.emplace(std::pair{endpoint.domain, endpoint.node}, endpoint.generation);
+            require(inserted || entry->second == endpoint.generation,
+                    "inconsistent node generation");
+        }
+        if (d.legacy_input)
+            bindings.push_back({{"interface", 1},
+                                {"flow", f.id},
+                                {"can_id", item.at("can_id")},
+                                {"mode", item.at("mode")},
+                                {"generation", item.at("generation")}});
         if (item.contains("schema_sha256")) {
             auto s = d.schema(f);
             if (s)
                 require(s->digest == item.at("schema_sha256").get<std::string>(),
                         "schema fingerprint mismatch");
         }
-        if (f.mode == "compact") {
+        d.flows.push_back(std::move(f));
+    }
+    require(bindings.is_array() && bindings.size() <= 1024, "invalid binding inventory");
+    std::set<std::pair<InterfaceId, uint32_t>> interface_channels;
+    for (const auto& item : bindings) {
+        ChannelBinding binding{uint32_t(bounded(item.at("flow"), UINT32_MAX)),
+                               uint32_t(bounded(item.at("can_id"), 0x1fffffff)),
+                               InterfaceId(bounded(item.at("interface"), UINT16_MAX)),
+                               bounded(item.at("generation"), UINT64_MAX), item.at("mode")};
+        const auto& link = d.link(binding.interface);
+        const auto& f = d.flow(binding.flow);
+        require(binding.generation &&
+                    interface_channels.emplace(binding.interface, binding.can).second,
+                "invalid or conflicting mapping");
+        require(f.source.domain == f.destination.domain,
+                "single-hop binding requires one address domain");
+        require(binding.mode == "compact" || binding.mode == "classic" || binding.mode == "fd",
+                "unknown binding");
+        if (binding.mode == "compact") {
             require(f.kind == "SAMPLE" && f.schema == XLINK_COMPACT_VELOCITY_I16_SCHEMA,
                     "unsupported Compact contract");
             if (auto s = d.schema(f)) {
@@ -128,40 +188,145 @@ Deployment Deployment::parse(const Json& j) {
                         "Compact velocity requires two i16 values");
             }
         }
-        for (const auto& other : d.flows) {
-            if ((f.mode == "compact" || other.mode == "compact") &&
-                ((f.can ^ other.can) & 0x03ffffffU) == 0)
+        for (const auto& other : d.bindings) {
+            if (link.id != d.link(other.interface).id)
+                continue;
+            if (binding.can == other.can)
+                require(binding.flow == other.flow && binding.mode == other.mode,
+                        "conflicting binding on shared link");
+            else if ((binding.mode == "compact" || other.mode == "compact") &&
+                     ((binding.can ^ other.can) & 0x03ffffffU) == 0)
                 throw std::invalid_argument("Compact mapping key conflicts across priorities");
-            for (auto a : {other.source, other.destination})
-                for (auto b : {f.source, f.destination})
-                    require(a.node != b.node || a.generation == b.generation,
-                            "inconsistent node generation");
         }
-        d.flows.push_back(f);
+        d.bindings.push_back(std::move(binding));
     }
-    std::set<uint16_t> declared_nodes;
-    for (auto& item : j.value("node_profiles", Json::array())) {
-        NodeProfile node;
-        node.node = bounded(item.at("node"), 65535);
-        node.device = item.at("device");
-        node.uid = item.value("uid", "");
-        node.runtime = item.at("runtime");
-        require(node.node && declared_nodes.insert(node.node).second,
-                "multiple owners for one logical node");
-        d.nodes.push_back(std::move(node));
+    using NodeKey = std::pair<uint16_t, uint16_t>;
+    std::map<NodeKey, LogicalNode> inventory;
+    for (const auto& f : d.flows)
+        for (auto endpoint : {f.source, f.destination}) {
+            auto& node = inventory[{endpoint.domain, endpoint.node}];
+            node.domain = endpoint.domain;
+            node.id = endpoint.node;
+            node.generation = endpoint.generation;
+            if (std::find(node.endpoints.begin(), node.endpoints.end(), endpoint.endpoint) ==
+                node.endpoints.end())
+                node.endpoints.push_back(endpoint.endpoint);
+        }
+    if (d.legacy_input) {
+        std::set<NodeKey> assigned;
+        for (const auto& item : j.value("node_profiles", Json::array())) {
+            uint16_t id = bounded(item.at("node"), UINT16_MAX);
+            require(id && assigned.emplace(legacy_domain, id).second,
+                    "multiple owners for one logical node");
+            auto name = item.at("device").get<std::string>();
+            auto uid = item.value("uid", "");
+            auto device =
+                std::find_if(d.devices.begin(), d.devices.end(), [&](const Device& entry) {
+                    return entry.name == name && entry.uid == uid;
+                });
+            if (device == d.devices.end())
+                device = d.devices.insert(d.devices.end(), Device{name, uid, {}});
+            auto runtime_name = item.at("runtime").get<std::string>();
+            auto runtime = std::find_if(
+                device->runtimes.begin(), device->runtimes.end(),
+                [&](const DeviceRuntime& entry) { return entry.name == runtime_name; });
+            if (runtime == device->runtimes.end())
+                runtime = device->runtimes.insert(device->runtimes.end(), {runtime_name, {1}, {}});
+            auto known = inventory.extract({legacy_domain, id});
+            runtime->nodes.push_back(known.empty() ? LogicalNode{legacy_domain, id, 0, {}}
+                                                   : std::move(known.mapped()));
+        }
+    } else {
+        auto devices = j.value("devices", Json::array());
+        require(devices.is_array(), "expected devices array");
+        std::set<NodeKey> assigned;
+        std::set<std::string> device_uids;
+        for (const auto& item : devices) {
+            Device device{item.at("name"), item.at("uid"), {}};
+            require(!device.name.empty() && !device.uid.empty() &&
+                        device_uids.insert(device.uid).second,
+                    "invalid or duplicate device identity");
+            std::set<std::string> runtime_names;
+            require(item.at("runtimes").is_array(), "expected runtimes array");
+            for (const auto& entry : item.at("runtimes")) {
+                DeviceRuntime runtime{entry.at("name"), {}, {}};
+                require(!runtime.name.empty() && runtime_names.insert(runtime.name).second,
+                        "invalid or duplicate runtime");
+                require(entry.at("interfaces").is_array() && entry.at("nodes").is_array(),
+                        "expected runtime interfaces and nodes arrays");
+                std::set<InterfaceId> attachments;
+                for (const auto& iface : entry.at("interfaces")) {
+                    InterfaceId id = bounded(iface, UINT16_MAX);
+                    d.link(id);
+                    require(attachments.insert(id).second, "duplicate runtime interface");
+                    runtime.interfaces.push_back(id);
+                }
+                for (const auto& value : entry.at("nodes")) {
+                    LogicalNode node{uint16_t(bounded(value.at("domain"), UINT16_MAX)),
+                                     uint16_t(bounded(value.at("id"), UINT16_MAX)),
+                                     bounded(value.at("generation"), UINT64_MAX),
+                                     {}};
+                    require(node.domain && node.id && node.generation &&
+                                assigned.emplace(node.domain, node.id).second,
+                            "invalid or multiply owned logical node");
+                    require(value.at("endpoints").is_array(), "expected node endpoints array");
+                    std::set<uint16_t> endpoints;
+                    for (const auto& endpoint : value.at("endpoints")) {
+                        uint16_t id = bounded(endpoint, UINT16_MAX);
+                        require(id && endpoints.insert(id).second, "invalid or duplicate endpoint");
+                        node.endpoints.push_back(id);
+                    }
+                    auto inferred = inventory.extract({node.domain, node.id});
+                    if (!inferred.empty()) {
+                        const auto& expected = inferred.mapped();
+                        require(expected.generation == node.generation,
+                                "node generation differs from flow");
+                        for (auto id : expected.endpoints)
+                            require(endpoints.contains(id),
+                                    "flow references an undeclared endpoint");
+                        auto attached = [&](InterfaceId id) {
+                            return std::any_of(runtime.interfaces.begin(), runtime.interfaces.end(),
+                                               [&](InterfaceId owner) {
+                                                   return d.link(owner).id == d.link(id).id;
+                                               });
+                        };
+                        for (const auto& binding : d.bindings) {
+                            const auto& f = d.flow(binding.flow);
+                            auto owns = [&](const Address& a) {
+                                return a.domain == node.domain && a.node == node.id;
+                            };
+                            if (owns(f.source) || owns(f.destination))
+                                require(attached(binding.interface),
+                                        "runtime is not attached to flow link");
+                        }
+                    }
+                    runtime.nodes.push_back(std::move(node));
+                }
+                device.runtimes.push_back(std::move(runtime));
+            }
+            d.devices.push_back(std::move(device));
+        }
+    }
+    if (!inventory.empty()) {
+        DeviceRuntime unknown{"", {}, {}};
+        for (auto& [id, node] : inventory)
+            unknown.nodes.push_back(std::move(node));
+        d.devices.push_back({"", "", {std::move(unknown)}});
     }
     if (j.contains("endpoint_schemas")) {
-        using EndpointKey = std::pair<uint16_t, uint16_t>;
+        using EndpointKey = std::tuple<uint16_t, uint16_t, uint16_t>;
         std::map<EndpointKey, const Json*> endpoints;
         for (auto& item : j.at("endpoint_schemas")) {
-            EndpointKey key{uint16_t(bounded(item.at("node"), 65535)),
+            EndpointKey key{legacy_domain ? legacy_domain
+                                          : uint16_t(bounded(item.at("domain"), UINT16_MAX)),
+                            uint16_t(bounded(item.at("node"), 65535)),
                             uint16_t(bounded(item.at("endpoint"), 65535))};
             require(endpoints.emplace(key, &item).second, "duplicate endpoint declaration");
         }
         for (auto& flow : d.flows)
             for (const auto& [address, direction] :
                  {std::pair{flow.source, "publish"}, std::pair{flow.destination, "receive"}}) {
-                auto it = endpoints.find({address.node, address.endpoint});
+                auto it = endpoints.find({address.domain, address.node, address.endpoint});
                 require(it != endpoints.end(), "undeclared endpoint");
                 bool allowed = false;
                 for (auto& c : it->second->at("contracts"))
@@ -177,6 +342,34 @@ const Schema* Deployment::schema(const Flow& f) const {
         if (s.id == f.schema && s.version == f.version)
             return &s;
     return nullptr;
+}
+const Flow& Deployment::flow(uint32_t id) const {
+    auto found =
+        std::find_if(flows.begin(), flows.end(), [id](const Flow& f) { return f.id == id; });
+    require(found != flows.end(), "unknown flow");
+    return *found;
+}
+const Link& Deployment::link(InterfaceId id) const {
+    auto iface = std::find_if(interfaces.begin(), interfaces.end(),
+                              [id](const Interface& entry) { return entry.id == id; });
+    require(iface != interfaces.end(), "unknown interface");
+    auto found = std::find_if(links.begin(), links.end(),
+                              [&](const Link& entry) { return entry.id == iface->link; });
+    require(found != links.end(), "unknown link");
+    return *found;
+}
+IngressIdentity Deployment::ingress(InterfaceId id) const {
+    return {id, link(id).generation};
+}
+IngressIdentity Deployment::resolve(IngressIdentity value) const {
+    if (!value.interface && !value.link_generation && legacy_input)
+        return ingress(1);
+    auto expected = ingress(value.interface);
+    require(value == expected, "stale link generation");
+    return value;
+}
+std::string Deployment::link_label() const {
+    return links.size() == 1 ? links.front().name : std::to_string(links.size()) + " links";
 }
 Deployment Deployment::example() {
     return parse(Json::parse(default_deployment));
@@ -256,6 +449,22 @@ Json Observation::json() const {
     if (raw.media.index()) {
         result.erase("can_id");
         result.erase("dlc");
+    }
+    if (raw.ingress.interface) {
+        result["interface"] = raw.ingress.interface;
+        result["link_generation"] = raw.ingress.link_generation;
+        const char* origin = evidence.origin == EvidenceOrigin::LocalDriver ? "local_driver"
+                             : evidence.origin == EvidenceOrigin::LocalProtocolRuntime
+                                 ? "local_protocol_runtime"
+                                 : "raw_observation";
+        Json refs = Json::array();
+        for (const auto& ref : evidence.raw_records)
+            refs.push_back({{"record", ref.record},
+                            {"interface", ref.ingress.interface},
+                            {"link_generation", ref.ingress.link_generation}});
+        result["evidence"] = {{"origin", origin}, {"raw_records", std::move(refs)}};
+        if (evidence.channel)
+            result["evidence"]["mapping_generation"] = evidence.channel->mapping_generation;
     }
     result["direction"] = raw.flags & LocalTx     ? "local-submit"
                           : raw.flags & LocalEcho ? "local-echo"

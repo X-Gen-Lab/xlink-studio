@@ -28,7 +28,7 @@ ctest --test-dir build --output-on-failure
 ./build/xlink-cli budget --input examples/budget.json
 ```
 
-第一条样本为 −123 mm/s 和 +45 mrad/s。每个字段列出相应记录号、字节偏移和长度。第三条命令使用内置示例部署；第四条演示无映射时的结果。离线回放使用会话自带的部署与 Schema。新录制须使用新的目录名。
+第一条样本为 −123 mm/s 和 +45 mrad/s。每个字段列出相应记录号、字节偏移和长度。第三条命令使用内置示例部署；第四条演示无映射时的结果。离线回放使用会话自带的部署与 Schema。新录制须使用新的目录名。多域、多接口配置及 XCAPv3 见[领域模型与录制合同](docs/domain-model.md)。
 
 在桌面选择「虚拟连接」，进入 Inspector 选中记录、点击字段以查看原始字节。Scope 可切换信号或冻结显示，Device 列出最后一次观测。Schema 页面可编辑、校验及另存部署。Lab 通过种子及故障选项运行仿真。先选择「记录到…」再开始连接即可保存会话。Replay 支持变速、暂停、单步，以及从起点重建状态后定位。
 
@@ -57,7 +57,7 @@ python3 tools/performance.py ./build/xlink-cli
 
 `analyze` 按 Flow 统计采样间隔、未观察到的序号、被动匹配请求与应答的往返耗时。P50/P95/P99 采用最近 1,024 次观测；最大值覆盖整个会话。纯采集可使用 `--capture-only --capture 新目录`。
 
-PCAPNG 使用标准 SocketCAN 链路类型，附带原始记录号、丢帧统计与相对时间说明。跨平台二进制从 CI 的 Artifacts 获取；Linux 需要相应运行库。工程可通过独立会话窗口并行观察多个接口，Scope 可以按 Flow 固定多条曲线。
+PCAPNG 使用标准 SocketCAN 链路类型，附带原始记录号、丢帧统计与相对时间说明。跨平台二进制从 CI 的 Artifacts 获取；Linux 需要相应运行库。工程可在同一虚拟会话和回放中观察多个接口，物理输入也可通过独立窗口并行观察。Scope 可按接口、Flow 和字段固定多条曲线。
 
 ## 生成 C11 与 Python 载荷编解码器
 

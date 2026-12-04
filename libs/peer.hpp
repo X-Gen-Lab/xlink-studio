@@ -15,6 +15,7 @@ class Peer {
   public:
     const Flow& flow;
     const Schema& schema;
+    const ChannelBinding& binding;
     xlink_kernel_t kernel{};
     xlink_kernel_node_t nodes[2]{};
     xlink_kernel_flow_t contract{};
@@ -27,9 +28,9 @@ class Peer {
     Bytes payload;
     uint64_t now{};
     Peer(const Peer&) = delete;
-    Peer(const Flow& f, const Schema& s, uint16_t domain, bool publisher,
+    Peer(const Flow& f, const Schema& s, const ChannelBinding& channel, bool publisher,
          xlink_kernel_receive_fn receive, void* context)
-        : flow(f), schema(s), payload(s.size) {
+        : flow(f), schema(s), binding(channel), payload(s.size) {
         nodes[0].id = publisher ? f.source.node : f.destination.node;
         nodes[1].id = publisher ? f.destination.node : f.source.node;
         contract.id = f.id;
@@ -52,7 +53,7 @@ class Peer {
             slot.capacity = s.size;
             slot.rpc = sample ? nullptr : &rpc;
         }
-        config.domain = domain;
+        config.domain = f.source.domain;
         config.nodes = nodes;
         config.node_count = 2;
         config.flows = &contract;
@@ -65,25 +66,25 @@ class Peer {
         checked(xlink_kernel_bind(&kernel, f.source.node, f.source.generation), "bind source");
         checked(xlink_kernel_bind(&kernel, f.destination.node, f.destination.generation),
                 "bind destination");
-        lane.can_id = f.can;
+        lane.can_id = binding.can;
         lane.peer = nodes[1].id;
         lane.channel = 1;
-        lane.mode = f.mode == "compact" ? XLINK_TRANSPORT_COMPACT
-                    : f.mode == "fd"    ? XLINK_TRANSPORT_SEGMENT_FD
-                                        : XLINK_TRANSPORT_SEGMENT_CLASSIC;
-        lane.max_record = f.mode == "compact" ? XLINK_COMPACT_RECORD_SIZE : s.size + 128;
+        lane.mode = binding.mode == "compact" ? XLINK_TRANSPORT_COMPACT
+                    : binding.mode == "fd"    ? XLINK_TRANSPORT_SEGMENT_FD
+                                              : XLINK_TRANSPORT_SEGMENT_CLASSIC;
+        lane.max_record = binding.mode == "compact" ? XLINK_COMPACT_RECORD_SIZE : s.size + 128;
         lane.lifetime_us = 100000;
         lane.silence_us = 1000000;
         lane.rate_hz = 100;
         lane.burst = 1;
-        lane.window = f.mode == "compact" ? contract.window : 127;
+        lane.window = binding.mode == "compact" ? contract.window : 127;
         mapping.lane = &lane;
-        mapping.generation = f.generation;
+        mapping.generation = binding.generation;
         mapping.source_generation = f.source.generation;
         mapping.target_generation = f.destination.generation;
         mapping.flow_id = f.id;
         mapping.requirements = XLINK_TRANSPORT_TRUSTED_LINK;
-        checked(xlink_transport_endpoint_init(&endpoint, &kernel, 1, &mapping, 1),
+        checked(xlink_transport_endpoint_init(&endpoint, &kernel, binding.interface, &mapping, 1),
                 "initialize endpoint");
     }
     ~Peer() {

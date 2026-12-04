@@ -32,12 +32,12 @@ struct FlowStats {
     std::optional<uint32_t> sequence;
     Samples periods, rtt;
 };
-using Key = std::tuple<uint16_t, uint16_t, uint64_t, uint16_t, uint16_t, uint64_t, uint64_t>;
-Key key(const Flow& f, uint64_t transaction) {
+using Key = std::tuple<IngressIdentity, Address, Address, uint64_t>;
+Key key(IngressIdentity ingress, const Flow& f, uint64_t transaction) {
     bool reply = f.kind == "RESPONSE";
     auto& a = reply ? f.destination : f.source;
     auto& b = reply ? f.source : f.destination;
-    return {a.node, a.endpoint, a.generation, b.node, b.endpoint, b.generation, transaction};
+    return {ingress, a, b, transaction};
 }
 } // namespace
 Json analyze(const Path& path) {
@@ -46,31 +46,40 @@ Json analyze(const Path& path) {
     std::map<uint32_t, const Flow*> flows;
     for (auto& f : d.flows)
         flows.emplace(f.id, &f);
-    std::map<uint32_t, FlowStats> stats;
+    std::map<std::pair<IngressIdentity, uint32_t>, FlowStats> stats;
     std::map<std::string, uint64_t> states;
     std::map<Key, uint64_t> requests;
     std::deque<Key> order;
     uint64_t unpaired{}, evicted{}, repeated{}, clock{};
-    std::map<uint16_t, uint64_t> observed;
+    std::map<std::pair<IngressIdentity, Address>, uint64_t> observed;
     Session session(d, [&](const Observation& o) {
         ++states[o.state];
+        auto ingress = o.raw.ingress;
         if (o.state == "capture_gap") {
-            requests.clear();
-            order.clear();
-            observed.clear();
-            for (auto& [id, s] : stats) {
-                s.previous.reset();
-                s.sequence.reset();
+            auto affected = [=](IngressIdentity source) {
+                return !ingress.interface || source == ingress;
+            };
+            std::erase_if(requests,
+                          [&](const auto& entry) { return affected(std::get<0>(entry.first)); });
+            std::erase_if(order, [&](const auto& entry) { return affected(std::get<0>(entry)); });
+            std::erase_if(observed, [&](const auto& entry) { return affected(entry.first.first); });
+            for (auto& [subject, s] : stats) {
+                if (affected(subject.first)) {
+                    s.previous.reset();
+                    s.sequence.reset();
+                }
             }
             return;
         }
         if (o.state != "decoded")
             return;
         auto id = o.detail.at("flow").get<uint32_t>();
-        auto& s = stats[id];
+        auto& s = stats[{ingress, id}];
         const Flow& f = *flows.at(id);
         ++s.count;
-        observed[f.source.node] = o.raw.us;
+        auto source = f.source;
+        source.endpoint = 0;
+        observed[{ingress, source}] = o.raw.us;
         if (s.previous)
             s.periods.add(o.raw.us - *s.previous);
         s.previous = o.raw.us;
@@ -84,7 +93,7 @@ Json analyze(const Path& path) {
             s.sequence = seq;
             return;
         }
-        auto k = key(f, o.detail.at("transaction_id"));
+        auto k = key(ingress, f, o.detail.at("transaction_id"));
         if (f.kind == "REQUEST") {
             if (requests.contains(k)) {
                 ++repeated;
@@ -118,18 +127,30 @@ Json analyze(const Path& path) {
                    {"correlation_evictions", evicted},
                    {"flows", Json::array()},
                    {"nodes", Json::array()}};
-    for (auto& [id, s] : stats)
-        result["flows"].push_back({{"id", id},
-                                   {"decoded", s.count},
-                                   {"unobserved_sequences", s.unseen},
-                                   {"arrival_interval", s.periods.summary()},
-                                   {"request_to_response", s.rtt.summary()}});
-    for (auto& [id, t] : observed)
-        result["nodes"].push_back({{"domain", d.domain},
-                                   {"node", id},
-                                   {"last_observed_us", t},
-                                   {"silence_at_end_us", clock - t},
-                                   {"identity_basis", "declared mapping, observed traffic"}});
+    for (auto& [key, s] : stats) {
+        const auto& [ingress, id] = key;
+        Json row = {{"id", id},
+                    {"decoded", s.count},
+                    {"unobserved_sequences", s.unseen},
+                    {"arrival_interval", s.periods.summary()},
+                    {"request_to_response", s.rtt.summary()}};
+        if (ingress.interface)
+            row["interface"] = ingress.interface;
+        result["flows"].push_back(std::move(row));
+    }
+    for (auto& [key, t] : observed) {
+        const auto& [ingress, id] = key;
+        Json row = {{"domain", id.domain},
+                    {"node", id.node},
+                    {"last_observed_us", t},
+                    {"silence_at_end_us", clock - t},
+                    {"identity_basis", "declared mapping, observed traffic"}};
+        if (ingress.interface) {
+            row["generation"] = id.generation;
+            row["interface"] = ingress.interface;
+        }
+        result["nodes"].push_back(std::move(row));
+    }
     return result;
 }
 } // namespace studio

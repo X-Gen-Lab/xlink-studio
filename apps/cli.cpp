@@ -47,15 +47,26 @@ Options options(int argc, char** argv) {
     }
     return o;
 }
+IngressIdentity selected_ingress(Options& args, const Deployment& project) {
+    auto requested = args.take("--interface-id");
+    if (requested.empty() && project.legacy_input)
+        return {};
+    if (requested.empty() && project.interfaces.size() != 1)
+        throw std::invalid_argument("provide --interface-id for a multi-interface deployment");
+    auto id = requested.empty() ? project.interfaces.front().id : number(requested);
+    if (!id || id > UINT16_MAX)
+        throw std::invalid_argument("invalid interface ID");
+    return project.ingress(static_cast<InterfaceId>(id));
+}
 const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli simulate [--project FILE] [--count N] [--seed N] [--period-us N]
                      [--fault none|duplicate|drop-last|delay|corrupt] [--capture NEW_DIR] [--capture-only] [--summary]
-  xlink-cli inspect --can-id ID --data HEX [--project FILE | --raw-only] [--fd]
+  xlink-cli inspect --can-id ID --data HEX [--project FILE | --raw-only] [--interface-id ID] [--fd]
   xlink-cli replay --session DIR [--from-us N] [--summary]
   xlink-cli validate --project FILE
   xlink-cli idl --project FILE --flow ID --name TypeName
   xlink-cli budget --input FILE
-  xlink-cli listen --interface NAME [--project FILE] [--seconds N] [--capture NEW_DIR] [--capture-only] [--summary]
+  xlink-cli listen --interface NAME [--interface-id ID] [--project FILE] [--seconds N] [--capture NEW_DIR] [--capture-only] [--summary]
   xlink-cli send --participant --interface NAME --can-id EXTENDED_ID --data HEX [--fd]
   xlink-cli can-devices [--plugin NAME]
   xlink-cli analyze --session DIR
@@ -127,6 +138,8 @@ int main(int argc, char** argv) {
         if (args.take_flag("--raw-only") || (cmd == "listen" && project.empty())) {
             auto j = d.document;
             j["flows"] = Json::array();
+            if (!d.legacy_input)
+                j["bindings"] = Json::array();
             d = Deployment::parse(j);
         }
         if (cmd == "idl") {
@@ -156,6 +169,7 @@ int main(int argc, char** argv) {
             std::copy(bytes.begin(), bytes.end(), frame.data.begin());
             frame.id = 1;
             if (cmd == "inspect") {
+                frame.ingress = selected_ingress(args, d);
                 args.done();
                 Engine engine(d);
                 std::cout << engine.ingest(frame).json().dump() << "\n";
@@ -199,6 +213,7 @@ int main(int argc, char** argv) {
         Simulation cfg;
         auto iface = args.take("--interface");
         uint32_t seconds = 0;
+        IngressIdentity ingress;
         if (cmd == "simulate") {
             cfg.count = number(args.take("--count", "1"));
             cfg.seed = number(args.take("--seed", "1"));
@@ -208,6 +223,7 @@ int main(int argc, char** argv) {
             if (iface.empty())
                 throw std::invalid_argument("provide --interface");
             seconds = number(args.take("--seconds", "10"));
+            ingress = selected_ingress(args, d);
         } else
             throw std::invalid_argument("unknown command " + cmd);
         auto path = args.take("--capture");
@@ -233,6 +249,8 @@ int main(int argc, char** argv) {
             if (capture_only) {
                 auto owned = f;
                 owned.id = raw_count;
+                if (!(owned.flags & Tick))
+                    owned.ingress = d.resolve(owned.ingress);
                 rec->append(std::move(owned));
             } else
                 session.process(f);
@@ -241,7 +259,13 @@ int main(int argc, char** argv) {
         if (cmd == "simulate")
             simulate(d, cfg, emit);
         else {
-            acquire(iface, seconds, emit, [] { return false; });
+            acquire(
+                iface, seconds,
+                [&](Frame f) {
+                    f.ingress = ingress;
+                    return emit(f);
+                },
+                [] { return false; });
         }
         if (rec)
             rec->finish();

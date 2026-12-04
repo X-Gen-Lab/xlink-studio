@@ -1,5 +1,6 @@
 #include "studio/host.hpp"
 #include <fstream>
+#include <map>
 namespace studio {
 namespace {
 void integer(Bytes& into, uint64_t value, unsigned width) {
@@ -40,19 +41,37 @@ CaptureInfo export_pcapng(const Path& session, std::ostream& out) {
     option(section, 4, std::string("XLink Studio"));
     integer(section, 0, 4);
     block(out, 0x0a0d0d0a, section);
-    Bytes iface;
-    integer(iface, 227, 2);
-    integer(iface, 0, 2);
-    integer(iface, 72, 4);
-    option(iface, 2, replay.deployment().link);
-    option(iface, 3, std::string("Relative microseconds since session origin. UTC is unknown."));
-    option(iface, 9, Bytes{6});
-    integer(iface, 0, 4);
-    block(out, 1, iface);
-    uint64_t last_us = 0;
+    struct InterfaceStats {
+        uint32_t index{};
+        uint64_t lost{}, last_us{};
+    };
+    std::map<InterfaceId, InterfaceStats> interfaces;
+    const auto& deployment = replay.deployment();
+    for (const auto& entry : deployment.interfaces) {
+        auto index = static_cast<uint32_t>(interfaces.size());
+        interfaces.emplace(entry.id, InterfaceStats{index});
+        Bytes iface;
+        integer(iface, 227, 2);
+        integer(iface, 0, 2);
+        integer(iface, 72, 4);
+        auto name = deployment.link(entry.id).name;
+        if (!deployment.legacy_input)
+            name += " / " + std::to_string(entry.id);
+        option(iface, 2, name);
+        option(iface, 3,
+               std::string("Relative microseconds since session origin. UTC is unknown."));
+        option(iface, 9, Bytes{6});
+        integer(iface, 0, 4);
+        block(out, 1, iface);
+    }
     while (auto next = replay.next()) {
         const Frame& f = *next;
-        last_us = f.us;
+        if (f.flags & Tick)
+            continue;
+        auto& iface = interfaces.at(deployment.resolve(f.ingress).interface);
+        iface.last_us = f.us;
+        if (f.flags & Gap)
+            iface.lost += f.lost;
         if (f.media.index())
             throw std::invalid_argument("SocketCAN PCAPNG export requires a CAN recording");
         if (f.flags & (Tick | Gap | LocalTx))
@@ -75,7 +94,7 @@ CaptureInfo export_pcapng(const Path& session, std::ostream& out) {
         packet.insert(packet.end(), f.data.begin(), f.data.begin() + f.size);
         packet.resize(f.flags & FD ? 72 : 16);
         Bytes b;
-        integer(b, 0, 4);
+        integer(b, iface.index, 4);
         integer(b, f.us >> 32, 4);
         integer(b, f.us, 4);
         integer(b, packet.size(), 4);
@@ -85,15 +104,17 @@ CaptureInfo export_pcapng(const Path& session, std::ostream& out) {
         integer(b, 0, 4);
         block(out, 6, b);
     }
-    Bytes stats;
-    integer(stats, 0, 4);
-    integer(stats, last_us >> 32, 4);
-    integer(stats, last_us, 4);
-    Bytes lost;
-    integer(lost, replay.info().gaps, 8);
-    option(stats, 5, lost);
-    integer(stats, 0, 4);
-    block(out, 5, stats);
+    for (auto& [id, iface] : interfaces) {
+        Bytes stats;
+        integer(stats, iface.index, 4);
+        integer(stats, iface.last_us >> 32, 4);
+        integer(stats, iface.last_us, 4);
+        Bytes lost;
+        integer(lost, iface.lost, 8);
+        option(stats, 5, lost);
+        integer(stats, 0, 4);
+        block(out, 5, stats);
+    }
     if (!out)
         throw std::runtime_error("write PCAPNG");
     return replay.info();

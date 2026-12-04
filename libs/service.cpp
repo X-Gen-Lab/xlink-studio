@@ -8,8 +8,11 @@ void Session::advance(uint64_t us) {
 }
 void Session::process(Frame raw) {
     raw.id = ++id_;
-    if (recorder_)
+    if (recorder_) {
+        if (!raw.ingress.interface && !raw.ingress.link_generation && !(raw.flags & Tick))
+            raw.ingress = engine_.deployment().resolve(raw.ingress);
         recorder_->append(raw);
+    }
     advance(raw.us);
     auto event = engine_.ingest(raw);
     if (!(raw.flags & Tick))

@@ -88,15 +88,15 @@ class Contracts(unittest.TestCase):
         with closing(sqlite3.connect(folder/"index.sqlite")) as db:
             self.assertEqual(db.execute("select sum(count) from blocks").fetchone()[0],602)
         self.run_cli("simulate","--capture",folder,code=2)
-        data=(folder/"frames.xcap").read_bytes()
-        (folder/"frames.xcap").write_bytes(data[:-35])
+        data=(folder/"records.xcap").read_bytes()
+        (folder/"records.xcap").write_bytes(data[:-35])
         recovered,summary=self.run_cli("replay","--session",folder,code=3)
         self.assertFalse(json.loads(summary)["complete"])
         self.assertGreater(len(recovered),0)
         self.assertEqual(recovered,live[:len(recovered)])
         damaged=bytearray(data)
-        damaged[45]^=1
-        (folder/"frames.xcap").write_bytes(damaged)
+        damaged[56]^=1
+        (folder/"records.xcap").write_bytes(damaged)
         self.assertIn("checksum",self.run_cli("replay","--session",folder,code=2)[1])
     def test_previous_release_capture(self):
         session = ROOT / "tests/fixtures/studio-0.1.0"
@@ -210,6 +210,80 @@ class Contracts(unittest.TestCase):
         self.assertEqual(report["outstanding_requests"],0)
         self.assertEqual(report["flows"][1]["request_to_response"]["observations"],4)
         self.assertEqual(report["flows"][0]["arrival_interval"]["p50_us"],10000)
+    def test_multi_interface_capture_and_replay(self):
+        project = ROOT / "examples/two-domain.json"
+        folder = self.dir / "multi.xcap"
+        rows, _ = self.run_cli("simulate", "--project", project, "--count", "2", "--capture", folder)
+        self.assertEqual((folder / "records.xcap").read_bytes()[:8], b"XCAPv3\r\n")
+        replay, summary = self.run_cli("replay", "--session", folder)
+        self.assertEqual(replay, rows)
+        self.assertTrue(json.loads(summary)["complete"])
+        matches = [row for row in rows if row["state"] == "decoded"]
+        self.assertEqual([(r["interface"], r["detail"]["domain"], r["detail"]["source_generation"])
+                          for r in matches], [(10, 1, 7), (20, 2, 70)] * 2)
+        self.assertEqual(len({r["can_id"] for r in matches}), 1)
+        for row in matches:
+            refs = row["evidence"]["raw_records"]
+            self.assertEqual(len(refs), 13)
+            self.assertEqual(row["evidence"]["origin"], "local_protocol_runtime")
+            self.assertEqual(row["evidence"]["mapping_generation"], 100 + row["interface"] // 10)
+            for ref in refs:
+                raw = rows[ref["record"] - 1]
+                self.assertEqual(raw["interface"], row["interface"])
+                self.assertEqual(raw["link_generation"], row["link_generation"])
+            for field in row["detail"]["fields"]:
+                physical = b"".join(bytes.fromhex(rows[ref["record"] - 1]["data"])[
+                    ref["offset"]:ref["offset"] + ref["length"]] for ref in field["bytes"])
+                self.assertEqual(int.from_bytes(physical, "little", signed=True), field["raw"])
+        report = json.loads(subprocess.check_output([CLI, "analyze", "--session", folder], text=True))
+        self.assertEqual([(r["domain"], r["node"]) for r in report["nodes"]], [(1, 257), (2, 257)])
+        pcap = subprocess.check_output([CLI, "pcapng", "--session", folder])
+        links, packets = 0, set()
+        while pcap:
+            kind, size = struct.unpack_from("<II", pcap)
+            links += kind == 1
+            if kind == 6:
+                packets.add(struct.unpack_from("<I", pcap, 8)[0])
+            pcap = pcap[size:]
+        self.assertEqual((links, packets), (2, {0, 1}))
+
+    def test_rpc_evidence_stays_on_observed_interface(self):
+        doc = json.loads((ROOT / "examples/two-domain.json").read_text())
+        first, second = doc["flows"]
+        second["source"], second["destination"] = first["destination"], first["source"]
+        first.update(kind="REQUEST", schema=12)
+        second.update(kind="RESPONSE", schema=12)
+        doc["schemas"].append({"id":12, "version":1, "size":1, "name":"state",
+                               "fields":[{"name":"value", "type":"u8", "offset":0}]})
+        doc["devices"] = []
+        folder = self.dir / "two-path-rpc.xcap"
+        rows, _ = self.run_cli("simulate", "--project", self.save(doc), "--capture", folder)
+        decoded = [(r["interface"], r["detail"]["transaction_id"]) for r in rows if r["state"] == "decoded"]
+        self.assertEqual(decoded, [(10, 1), (20, 1)])
+        report = json.loads(subprocess.check_output([CLI, "analyze", "--session", folder], text=True))
+        self.assertEqual(report["outstanding_requests"], 1)
+        self.assertEqual(report["unpaired_responses"], 1)
+
+    def test_multi_interface_namespace_validation(self):
+        doc = json.loads((ROOT / "examples/two-domain.json").read_text())
+        self.run_cli("validate", "--project", self.save(doc))
+        args = ("inspect", "--project", self.save(doc), "--can-id", "0x08000123",
+                "--data", "0403020185ff2d00")
+        self.assertIn("--interface-id", self.run_cli(*args, code=2)[1])
+        self.assertEqual(self.run_cli(*args, "--interface-id", "10")[0][0]["interface"], 10)
+        ambiguous = copy.deepcopy(doc)
+        ambiguous["interfaces"][1]["link"] = 1
+        self.assertIn("shared link", self.run_cli("validate", "--project", self.save(ambiguous),
+                                                 code=2)[1])
+        missing_endpoint = copy.deepcopy(doc)
+        missing_endpoint["devices"][0]["runtimes"][0]["nodes"][0]["endpoints"] = []
+        self.assertIn("endpoint", self.run_cli("validate", "--project", self.save(missing_endpoint),
+                                              code=2)[1])
+        unbound_runtime = copy.deepcopy(doc)
+        unbound_runtime["devices"][0]["runtimes"][0]["interfaces"] = [20]
+        self.assertIn("flow link", self.run_cli("validate", "--project", self.save(unbound_runtime),
+                                               code=2)[1])
+
     def test_reject_implicit_send(self):
         _,err=self.run_cli("send","--interface","vcan0","--can-id","1","--data","00",code=2)
         self.assertIn("--participant",err)
