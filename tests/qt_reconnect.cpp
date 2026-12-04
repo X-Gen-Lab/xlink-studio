@@ -31,7 +31,7 @@ int main(int argc, char** argv) try {
     };
     bool invalid_refused{};
     try {
-        session("qtcan://virtualcan/can9", 70001);
+        session("qtcan://virtualcan/missing-channel", 70001);
     } catch (const std::exception&) {
         invalid_refused = true;
     }
