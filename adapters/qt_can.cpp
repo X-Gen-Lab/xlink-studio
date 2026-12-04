@@ -5,9 +5,12 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QThread>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QVariant>
+#include <exception>
+#include <mutex>
 namespace studio {
 Json can_devices(const std::string& selected) {
     auto* bus = QCanBus::instance();
@@ -31,16 +34,14 @@ Json can_devices(const std::string& selected) {
     return result;
 }
 namespace {
-std::unique_ptr<QCanBusDevice> open(const std::string& uri) {
-    QUrl u(QString::fromStdString(uri), QUrl::StrictMode);
-    if (!u.isValid() || u.host().isEmpty() || u.path().size() < 2 || u.hasFragment() ||
-        !u.userInfo().isEmpty())
-        throw std::invalid_argument("expected qtcan://plugin/device[?fd=1]");
+std::unique_ptr<QCanBusDevice> connect_device(const QUrl& u) {
     QString error;
     std::unique_ptr<QCanBusDevice> dev(
         QCanBus::instance()->createDevice(u.host(), u.path().mid(1), &error));
     if (!dev)
         throw std::runtime_error(error.toStdString());
+    if (dev->error() != QCanBusDevice::NoError)
+        throw std::invalid_argument(dev->errorString().toStdString());
     QUrlQuery q(u);
     if (q.hasQueryItem("fd")) {
         if (q.queryItemValue("fd") != "1")
@@ -83,6 +84,73 @@ void disconnect(QCanBusDevice& device) {
     wait.exec();
     if (device.state() != QCanBusDevice::UnconnectedState)
         throw std::runtime_error("CAN backend disconnect was not confirmed");
+}
+// Qt VirtualCAN creates its process-wide TCP broker on the first thread to
+// connect. That thread must service the broker even after individual sessions
+// stop. Only virtualcan uses this helper; physical drivers stay on their owner.
+class VirtualCanBroker {
+    QThread thread_;
+    QObject* dispatch_{new QObject};
+    std::once_flag initial_;
+
+  public:
+    static VirtualCanBroker& instance() {
+        static VirtualCanBroker broker;
+        return broker;
+    }
+    VirtualCanBroker() {
+        dispatch_->moveToThread(&thread_);
+        QObject::connect(&thread_, &QThread::finished, dispatch_, &QObject::deleteLater);
+        thread_.start();
+        qAddPostRoutine([] { instance().stop(); });
+    }
+    ~VirtualCanBroker() {
+        stop();
+    }
+    void stop() {
+        thread_.quit();
+        thread_.wait();
+    }
+    void initialize(const QUrl& uri) {
+        std::call_once(initial_, [&] { prepare(uri); });
+    }
+    void prepare(const QUrl& uri) {
+        std::exception_ptr failure;
+        // Use the plugin's own listener and close the temporary client. Trying
+        // on the same thread also lets the plugin re-elect a broker if an
+        // external process owned the port during an earlier connection.
+        QMetaObject::invokeMethod(
+            dispatch_,
+            [&] {
+                try {
+                    auto client = connect_device(uri);
+                    disconnect(*client);
+                } catch (...) {
+                    failure = std::current_exception();
+                }
+            },
+            Qt::BlockingQueuedConnection);
+        if (failure)
+            std::rethrow_exception(failure);
+    }
+};
+std::unique_ptr<QCanBusDevice> open(const std::string& uri) {
+    QUrl u(QString::fromStdString(uri), QUrl::StrictMode);
+    if (!u.isValid() || u.host().isEmpty() || u.path().size() < 2 || u.hasFragment() ||
+        !u.userInfo().isEmpty())
+        throw std::invalid_argument("expected qtcan://plugin/device[?fd=1]");
+    if (u.host() == QStringLiteral("virtualcan")) {
+        auto& broker = VirtualCanBroker::instance();
+        broker.initialize(u);
+        try {
+            return connect_device(u);
+        } catch (const std::runtime_error&) {
+            // A broker owned by an external process may have exited. Give the
+            // same virtual listener thread one opportunity to acquire its port.
+            broker.prepare(u);
+        }
+    }
+    return connect_device(u);
 }
 Frame read_frame(QCanBusDevice& dev, MonoTime now, IngressIdentity ingress) {
     Frame f;

@@ -18,6 +18,7 @@ struct Command {
 struct Reservation {
     std::string source;
     PortMode mode;
+    std::optional<NodeIdentity> local_node;
     bool quarantined{};
     std::unique_ptr<ITransportPort> port;
 };
@@ -32,12 +33,15 @@ struct Registry {
         std::lock_guard lock(mutex);
         if (entries.size() >= 256)
             throw std::runtime_error("process port capacity reached");
+        const auto source =
+            p.source.starts_with("qtcan://") ? p.source.substr(0, p.source.find('?')) : p.source;
         for (auto& entry : entries)
-            if (entry.source == p.source &&
+            if (entry.source == source &&
                 (entry.quarantined ||
-                 (entry.mode == PortMode::Participant && p.mode == PortMode::Participant)))
+                 (entry.mode == PortMode::Participant && p.mode == PortMode::Participant &&
+                  entry.local_node == p.local_node)))
                 throw std::runtime_error("transport source reserved or quarantined");
-        return &entries.emplace_back(Reservation{p.source, p.mode, false, {}});
+        return &entries.emplace_back(Reservation{source, p.mode, p.local_node, false, {}});
     }
     void release(Reservation* entry, bool quarantine) {
         std::lock_guard lock(mutex);

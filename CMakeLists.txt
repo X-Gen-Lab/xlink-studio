@@ -91,15 +91,19 @@ if(BUILD_TESTING)
     target_link_libraries(studio_port_contract PRIVATE studio_providers)
   endif()
   if(STUDIO_EXTRA_IO)
+    add_executable(studio_qt_reconnect tests/qt_reconnect.cpp)
+    target_link_libraries(studio_qt_reconnect PRIVATE studio_providers)
+    add_test(NAME studio.qt-session-reconnect COMMAND studio_qt_reconnect)
+    set_tests_properties(studio.qt-session-reconnect PROPERTIES TIMEOUT 30 RESOURCE_LOCK qt_virtual_can)
     add_test(NAME studio.session-cli-qt COMMAND Python3::Interpreter
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/session_cli.py" $<TARGET_FILE:xlink-cli>
-             qtcan://virtualcan/can6?fd=1 "${CMAKE_CURRENT_SOURCE_DIR}/examples/velocity.json")
+             qtcan://virtualcan/can1?fd=1 "${CMAKE_CURRENT_SOURCE_DIR}/examples/velocity.json")
     set_tests_properties(studio.session-cli-qt PROPERTIES TIMEOUT 30 RESOURCE_LOCK qt_virtual_can)
-    add_test(NAME studio.native-port-qt COMMAND studio_port_contract qtcan://virtualcan/can8)
+    add_test(NAME studio.native-port-qt COMMAND studio_port_contract qtcan://virtualcan/can1)
     set_tests_properties(studio.native-port-qt PROPERTIES TIMEOUT 15 RESOURCE_LOCK qt_virtual_can)
     add_test(NAME studio.participant-qt COMMAND Python3::Interpreter
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/participant.py" $<TARGET_FILE:xlink-cli>
-             qtcan://virtualcan/can7?fd=1 "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+             qtcan://virtualcan/can1?fd=1 "${CMAKE_CURRENT_SOURCE_DIR}/examples")
     set_tests_properties(studio.participant-qt PROPERTIES TIMEOUT 30 RESOURCE_LOCK qt_virtual_can)
   endif()
   if(STUDIO_EXTRA_IO)

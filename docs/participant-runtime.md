@@ -9,8 +9,8 @@
 两个独立进程分别运行监听器和发送器。自动验收使用监听器的 `--ready` 事件，事件在 CAN 端口建立之后输出到标准错误。下面使用 Qt 虚拟 CAN 连接，部署中的 Flow 与 payload 尺寸需匹配。显式传入的路径驻留上界用于 SDK 的传输 ID 回绕隔离。
 
 ```sh
-xlink-cli listen --interface 'qtcan://virtualcan/can7?fd=1' --project examples/velocity.json
-xlink-cli publish-sample --participant --interface 'qtcan://virtualcan/can7?fd=1' \
+xlink-cli listen --interface 'qtcan://virtualcan/can1?fd=1' --project examples/velocity.json
+xlink-cli publish-sample --participant --interface 'qtcan://virtualcan/can1?fd=1' \
   --project examples/velocity.json --flow 70001 --data 85ff2d00 \
   --sequence 1 --count 3 --period-us 10000 --residence-us 100000
 ```
@@ -59,3 +59,5 @@ xlink-cli session --project examples/velocity.json --interface vcan0 --participa
 ## 回归入口
 
 `studio.runtime-session` 覆盖多接口共用 CAN ID、双向真实 SDK 传输、跨命令继续使用通道、旧会话拒绝、慢消费者、空闲等待、关闭部分已发送的任务，以及故障端口隔离。`studio.runtime-blocked-gui` 在真实 Qt 事件回调内阻塞主线程，检查同一套 Host 合同。Qt VirtualCAN 和 Linux vcan 上的 `tests/session_cli.py` 使用两个长期 CLI 进程双向交换 Classic Canonical 记录。物理 HIL 独立验收。
+
+Qt VirtualCAN 插件将进程内虚拟总线服务绑定到首次连接的线程。Studio 在独立的 Qt 事件线程初始化该插件，首个会话关闭后其他会话仍可继续使用虚拟总线。每个会话的 CAN 端口和 SDK 仍由自己的所有者线程推进。测试覆盖同进程多节点、首个会话退出、替换会话及再次连接。`can-devices --plugin virtualcan` 可查询插件实际提供的接口。
