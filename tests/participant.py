@@ -20,19 +20,27 @@ with tempfile.TemporaryDirectory() as tmp:
         [cli, "listen", "--interface", source, "--project", project, "--seconds", "6", "--ready"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     start = Queue()
+    output, diagnostics = [], []
 
-    def wait_for_ready():
+    def read_events():
+        ready = False
         for line in observer.stderr:
             if line.strip() == '{"ready":true}':
                 start.put(True)
-                return
-        start.put(False)
+                ready = True
+            else:
+                diagnostics.append(line)
+        if not ready:
+            start.put(False)
 
-    reader = Thread(target=wait_for_ready, daemon=True)
-    reader.start()
+    # Consume raw observations while the senders are running. The receiver
+    # also owns Qt virtual CAN's broker and a full stdout pipe blocks it.
+    readers = (Thread(target=read_events, daemon=True),
+               Thread(target=output.extend, args=(observer.stdout,), daemon=True))
+    for reader in readers:
+        reader.start()
     try:
         assert start.get(timeout=7), "observer closed before the CAN input was active"
-        reader.join(timeout=1)
         for flow, (mode, frames) in zip(example["flows"], modes):
             publication = subprocess.run(
                 [cli, "publish-sample", "--participant", "--interface", source, "--project", project,
@@ -42,15 +50,23 @@ with tempfile.TemporaryDirectory() as tmp:
             assert publication.returncode == 0, (mode, publication.stderr)
             info = json.loads(publication.stderr.splitlines()[-1])
             assert info == {"locally_released": 3, "driver_accepted": frames, "error": None}, info
-        output, errors = observer.communicate(timeout=8)
+        observer.wait(timeout=8)
+        for reader in readers:
+            reader.join(timeout=2)
+            assert not reader.is_alive(), "observer output did not close"
+        errors = "".join(diagnostics)
         assert observer.returncode == 0, errors
-        rows = [json.loads(line) for line in output.splitlines()]
+        rows = [json.loads(line) for line in output]
         decoded = [row["detail"] for row in rows if row["state"] == "decoded"]
         assert [(r["flow"], r["sequence"]) for r in decoded] == [
             (f["id"], sequence) for f in example["flows"] for sequence in (1, 2, 3)
-        ], (output, errors)
+        ], ("".join(output), errors)
         assert [[f["raw"] for f in row["fields"]] for row in decoded] == [[-123, 45]] * 9
     finally:
         if observer.poll() is None:
             observer.kill()
             observer.wait()
+        for reader in readers:
+            reader.join(timeout=2)
+        observer.stdout.close()
+        observer.stderr.close()
