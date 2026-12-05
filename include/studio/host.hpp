@@ -106,6 +106,8 @@ struct ReliableService {
     std::pair<uint16_t, uint16_t> request_schema{}, response_schema{};
     uint32_t retry_us{}, retry_span_us{}, residence_us{}, silence_us{}, hold_us{}, period_us{};
     uint8_t slots{}, attempts{};
+    uint16_t max_block{};
+    uint32_t window{}, initial_credit{}, idle_us{};
 };
 struct Deployment {
     Json document;

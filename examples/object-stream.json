@@ -1,0 +1,58 @@
+{
+  "format": 2,
+  "revision": "s4-object-transfer",
+  "links": [
+    {
+      "id": 1,
+      "name": "chassis-can",
+      "generation": 17
+    }
+  ],
+  "interfaces": [
+    {
+      "id": 10,
+      "link": 1
+    }
+  ],
+  "flows": [],
+  "bindings": [],
+  "schemas": [],
+  "devices": [],
+  "services": [
+    {
+      "id": 200,
+      "name": "LogObject",
+      "kind": "STREAM",
+      "interface": 10,
+      "source": [
+        1,
+        257,
+        64,
+        7
+      ],
+      "target": [
+        1,
+        258,
+        65,
+        9
+      ],
+      "mode": "fd",
+      "forward_can": 134218240,
+      "feedback_can": 134218241,
+      "mapping_generation": 11,
+      "requires": [
+        "trusted-link"
+      ],
+      "retry_us": 100000,
+      "residence_us": 150000,
+      "period_us": 10000,
+      "max_attempts": 12,
+      "silence_us": 1000000,
+      "max_block": 128,
+      "credit_window": 512,
+      "initial_credit": 128,
+      "idle_us": 1500000,
+      "history_us": 1700000
+    }
+  ]
+}

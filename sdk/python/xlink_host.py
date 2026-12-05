@@ -108,3 +108,41 @@ class TransactionSession:
 
     def __exit__(self, *exc):
         self.close()
+
+
+class StreamSession(TransactionSession):
+    """A participant on explicit, deployed object-transfer channels."""
+    def start_transfer(self, service, descriptor, manifest, authorization_reference, *,
+                       source_file=None, incoming_stream=None, receiver_checkpoint=None,
+                       auto_credit=True, start_paused=False):
+        values = dict(service=service, object=descriptor, manifest=str(manifest),
+                      authorization_reference=authorization_reference, auto_credit=auto_credit,
+                      start_paused=start_paused)
+        if source_file is not None:
+            values["source_file"] = str(source_file)
+        if incoming_stream is not None:
+            values["incoming_stream"] = incoming_stream
+        if receiver_checkpoint is not None:
+            values["receiver_checkpoint"] = str(receiver_checkpoint)
+        return self._command("stream.start", **values)
+
+    def transfer(self, transfer):
+        return self._command("stream.inspect", transfer=transfer)
+
+    def transfers(self):
+        return self._command("stream.list")
+
+    def forget_transfer(self, transfer):
+        return self._command("stream.forget", transfer=transfer)
+
+    def pause_transfer(self, transfer):
+        return self._command("stream.pause", transfer=transfer)
+
+    def resume_transfer(self, transfer):
+        return self._command("stream.resume", transfer=transfer)
+
+    def cancel_transfer(self, transfer):
+        return self._command("stream.cancel", transfer=transfer)
+
+    def grant_credit(self, transfer, absolute_limit):
+        return self._command("stream.grant", transfer=transfer, limit=absolute_limit)

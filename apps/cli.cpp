@@ -66,6 +66,9 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli replay --session DIR [--from-us N] [--summary]
   xlink-cli validate --project FILE
   xlink-cli idl --project FILE --flow ID --name TypeName
+  xlink-cli object-describe --file FILE --type NAME
+  xlink-cli stream-manifest --manifest DATABASE
+  xlink-cli stream-export --manifest DATABASE --output NEW_FILE
   xlink-cli budget --input FILE
   xlink-cli listen --interface NAME [--interface-id ID] [--project FILE] [--seconds N] [--ready] [--capture NEW_DIR] [--capture-only] [--summary]
   xlink-cli send --participant --interface NAME --can-id EXTENDED_ID --data HEX [--fd]
@@ -132,6 +135,25 @@ int main(int argc, char** argv) {
             _setmode(_fileno(stdout), _O_BINARY);
 #endif
             return export_pcapng(dir, std::cout).complete ? 0 : 3;
+        }
+        if (cmd == "object-describe") {
+            auto file = std::filesystem::u8path(args.take("--file"));
+            auto type = args.take("--type");
+            args.done();
+            std::cout << describe_object(file, type).json().dump() << "\n";
+            return 0;
+        }
+        if (cmd == "stream-manifest" || cmd == "stream-export") {
+            auto manifest = std::filesystem::u8path(args.take("--manifest"));
+            if (cmd == "stream-manifest") {
+                args.done();
+                std::cout << inspect_transfer_manifest(manifest).dump() << "\n";
+            } else {
+                auto dest = std::filesystem::u8path(args.take("--output"));
+                args.done();
+                export_verified_object(manifest, dest);
+            }
+            return 0;
         }
         if (cmd == "budget") {
             auto path = args.take("--input");

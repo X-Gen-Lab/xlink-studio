@@ -44,6 +44,6 @@ Observer 的 SDK 实例仅在本地解释给定部署。界面不能由被动观
 
 ## 外部合同和后续交付
 
-SDK 2.3.0 已提供 M4 可靠交付和停等流、M5 路由与网关、M6 时间、安全和授权组件。Studio 0.2.0 通过已安装的 kernel、codec、transport、endpoint 和 Linux SocketCAN 目标运行现有 M3 工具。Studio 0.3.0 的 Participant 已接入持久端口、单所有者调度和有界 SAMPLE 发布。Studio 0.3.1 的 Transaction Service 通过 SDK Delivery 和 Messaging CAN 绑定提供受信单跳 RPC 和 EVENT。Stream 属于后续 S4。远端设备的业务接纳、持久化结果和时钟交换分别需要产品合同。
+SDK 2.3.0 已提供 M4 可靠交付和停等流、M5 路由与网关、M6 时间、安全和授权组件。Studio 0.2.0 通过已安装的 kernel、codec、transport、endpoint 和 Linux SocketCAN 目标运行现有 M3 工具。Studio 0.3.0 的 Participant 已接入持久端口、单所有者调度和有界 SAMPLE 发布。Studio 0.3.1 的 Transaction Service 通过 SDK Delivery 和 Messaging CAN 绑定提供受信单跳 RPC 和 EVENT。Studio 0.4.0 在同一所有者和 CAN 收发通道上装配 SDK Stream。每个会话共享一个有界存储工作线程，接收对象、持久前缀与授权引用保存在 SQLite 清单中。远端设备的业务接纳、持久化结果和时钟交换分别需要产品合同。
 
 Universal Boot 负责升级策略、签名、掉电恢复与结果验证，Studio 仅作为任务客户端。后续服务扩展包括 ROS 2、OTA、HIL、外部设备 Profile 与可授权的进程隔离插件。原稿中的动态市场、大规模多连接调度、主动业务回放、台架最坏时延、72 小时稳定性等独立跟踪。发布记录需写明设备型号、驱动版本、总线速率、PC 和磁盘；虚拟记录吞吐只说明相应测试路径。

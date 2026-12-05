@@ -3,17 +3,22 @@ namespace studio {
 ReliableLane::ReliableLane(const Deployment& d, const ReliableService& r, NodeIdentity local,
                            ITransportPort& port, TicketSource& tickets, Transactions& book,
                            xlink_messaging_identity_t& identity, BusinessHandler handler,
-                           std::function<void(FrameHandoff)> handoff)
+                           std::function<void(FrameHandoff)> handoff, StreamWorker* storage)
     : service_(r), revision_(d.revision), server_(local == NodeIdentity::from(r.target)),
       port_(port), tickets_(tickets), book_(book), handler_(std::move(handler)),
       handoff_(std::move(handoff)), ingress_(d.ingress(r.interface)), local_(local),
-      request_size_(d.schema(r.request_schema).size),
+      request_size_(r.kind == "STREAM" ? r.max_block : d.schema(r.request_schema).size),
       response_size_(r.kind == "RPC" ? d.schema(r.response_schema).size : 0),
       pending_(server_ ? 0 : r.slots), history_(server_ ? r.slots : 0),
       requests_(r.slots, Bytes(request_size_)), responses_(history_.size(), Bytes(response_size_)),
       copied_(std::max(request_size_, response_size_) + 128), scratch_(copied_.size()),
       assembly_(copied_.size()) {
-    if (server_ && !handler_)
+    if (r.kind == "STREAM") {
+        if (!storage)
+            throw std::logic_error("missing stream storage worker");
+        stream_ = std::make_unique<StreamSlot>(d, r, server_, *storage, identity, send, this);
+    }
+    if (!stream_ && server_ && !handler_)
         throw std::invalid_argument("missing local service handler");
     results_.reserve(history_.size());
     active_.reserve(pending_.size());
@@ -103,7 +108,9 @@ ReliableLane::ReliableLane(const Deployment& d, const ReliableService& r, NodeId
     rx_cfg_ = {&rx_lane_, &rx_slot_, xlink_messaging_can_accept, &input_, r.interface, 1, 1};
     barrier_ = steady_us();
     ready_ = barrier_ + r.residence_us;
-    checked(xlink_delivery_init(&delivery_, &config_, barrier_), "initialize reliable delivery");
+    if (!stream_)
+        checked(xlink_delivery_init(&delivery_, &config_, barrier_),
+                "initialize reliable delivery");
     checked(xlink_transport_tx_init(&tx_, &tx_cfg_), "initialize reliable CAN TX");
     checked(xlink_transport_rx_init(&rx_, &rx_cfg_), "initialize reliable CAN RX");
 }
@@ -111,14 +118,17 @@ ReliableLane::~ReliableLane() {
     if (bound_)
         xlink_transport_rx_close(&rx_, rx_lane_.can_id, service_.mapping);
     xlink_transport_rx_deinit(&rx_);
-    xlink_delivery_close(&delivery_, steady_us());
+    if (stream_)
+        stream_.reset();
+    else
+        xlink_delivery_close(&delivery_, steady_us());
     xlink_transport_tx_stop(&tx_, 0, service_.mapping);
     size_t done{};
     xlink_transport_tx_step(&tx_, 16, &done);
     xlink_transport_tx_deinit(&tx_);
 }
 void ReliableLane::submit(OperationId id, Bytes payload, MonoTime deadline, std::string key) {
-    if (server_ || retired_ || payload.size() != request_size_ || key.size() > 128)
+    if (stream_ || server_ || retired_ || payload.size() != request_size_ || key.size() > 128)
         throw std::invalid_argument("service direction, generation, size or operation key invalid");
     TransactionSnapshot row;
     row.operation = id;
@@ -165,7 +175,7 @@ xlink_status_t ReliableLane::send(void* ctx, const xlink_canonical_record_t* r,
     auto rc = xlink_messaging_can_send(&s.output_, r, deadline);
     if (rc == XLINK_OK) {
         s.tx_deadline_ = deadline;
-        if (!s.server_) {
+        if (!s.stream_ && !s.server_) {
             bool rpc = r->kind == XLINK_CANONICAL_REQUEST;
             auto entry = s.active(rpc ? r->identity.rpc.message_id : r->identity.event.message_id);
             if (entry == s.active_.end())
@@ -185,6 +195,8 @@ xlink_status_t ReliableLane::send(void* ctx, const xlink_canonical_record_t* r,
 xlink_status_t ReliableLane::accept(void* ctx, const xlink_canonical_record_t* r,
                                     uint64_t now) noexcept {
     auto& s = *static_cast<ReliableLane*>(ctx);
+    if (s.stream_)
+        return s.stream_->accept(r, now, {s.feedback_frame_.id, s.ingress_});
     if (s.server_ && r->payload_size != s.request_size_)
         return XLINK_DENIED;
     if (!s.server_ && r->kind == XLINK_CANONICAL_RESPONSE && !r->code &&
@@ -302,21 +314,34 @@ void ReliableLane::feed(const Frame& f) {
     if (status == XLINK_EXHAUSTED) {
         retired_ = true;
         retirement_reason_ = "mapping_exhausted";
-        checked(xlink_delivery_close(&delivery_, steady_us()), "close exhausted reliable mapping");
+        if (stream_)
+            stream_->cancel();
+        else
+            checked(xlink_delivery_close(&delivery_, steady_us()),
+                    "close exhausted reliable mapping");
         xlink_transport_tx_stop(&tx_, 0, service_.mapping);
     }
     if (status != XLINK_OK && status != XLINK_BUSY)
         ++rejected_;
 }
 void ReliableLane::step() {
-    if (retired_)
+    if (retired_) {
+        if (stream_)
+            stream_->step(false);
         return;
+    }
+    if (stream_)
+        stream_->collect();
     auto now = steady_us();
     bindWhenReady(now);
     if (bound_)
         xlink_transport_rx_service(&rx_, rx_lane_.can_id, now);
     size_t done{};
-    checked(xlink_delivery_step(&delivery_, steady_us(), 16, &done), "advance reliable delivery");
+    if (stream_)
+        stream_->step(bound_);
+    else
+        checked(xlink_delivery_step(&delivery_, steady_us(), 16, &done),
+                "advance reliable delivery");
     for (auto& [token, reply] : results_)
         checked(xlink_delivery_resolve(&delivery_, token, reply.code, reply.payload.data(),
                                        uint16_t(reply.payload.size()), steady_us()),
@@ -336,7 +361,7 @@ bool ReliableLane::waitingWritable() const {
 }
 std::optional<MonoTime> ReliableLane::nextWake() const {
     if (retired_)
-        return {};
+        return stream_ ? stream_->nextWake() : std::nullopt;
 
     auto now = steady_us();
     std::optional<MonoTime> wake;
@@ -348,7 +373,10 @@ std::optional<MonoTime> ReliableLane::nextWake() const {
     };
     if (!bound_)
         add(ready_);
-    if (xlink_delivery_next(&delivery_, now, &at) == XLINK_OK)
+    if (stream_) {
+        if (auto time = stream_->nextWake())
+            add(*time);
+    } else if (xlink_delivery_next(&delivery_, now, &at) == XLINK_OK)
         add(at);
     if (xlink_transport_tx_next(&tx_, now, &at))
         add(at);
@@ -362,8 +390,12 @@ void ReliableLane::retire(uint64_t generation) {
     if (generation <= peer_.generation)
         throw std::invalid_argument("peer generation must increase");
     retired_ = true;
-    checked(xlink_delivery_rebind_peer(&delivery_, 0, generation, steady_us()),
-            "retire peer generation");
+    if (stream_) {
+        stream_->cancel();
+        peer_.generation = generation;
+    } else
+        checked(xlink_delivery_rebind_peer(&delivery_, 0, generation, steady_us()),
+                "retire peer generation");
     xlink_transport_tx_stop(&tx_, 0, service_.mapping);
     size_t work{};
     xlink_transport_tx_step(&tx_, 16, &work);

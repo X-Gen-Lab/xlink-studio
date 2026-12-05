@@ -1,5 +1,6 @@
 #pragma once
 #include "studio/runtime/participant.hpp"
+#include "studio/services/stream.hpp"
 #include "studio/services/transaction.hpp"
 #include <future>
 
@@ -61,6 +62,14 @@ class SessionManager {
     void cancelTransaction(SessionId, OperationId);
     void forgetTransaction(SessionId, OperationId);
     Json transactionServices(SessionId);
+    uint64_t startTransfer(SessionId, uint32_t service, TransferRequest,
+                           bool automatic_credit = true);
+    TransferSnapshot transfer(SessionId, uint64_t transfer);
+    std::vector<TransferSnapshot> transfers(SessionId);
+    void forgetTransfer(SessionId, uint64_t transfer);
+    void pauseTransfer(SessionId, uint64_t transfer, bool paused);
+    void cancelTransfer(SessionId, uint64_t transfer);
+    void grantTransfer(SessionId, uint64_t transfer, uint32_t absolute_limit);
     void retirePeer(SessionId, NodeIdentity previous, uint64_t verified_generation);
     SessionSnapshot inspect(SessionId) const;
     std::vector<RuntimeEvent> takeEvents(SessionId, size_t limit);

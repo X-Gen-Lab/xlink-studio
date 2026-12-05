@@ -222,7 +222,8 @@ Deployment Deployment::parse(const Json& j) {
         r.name = v.at("name");
         r.kind = v.at("kind");
         require(r.id && service_ids.insert(r.id).second && !r.name.empty() &&
-                    r.name.size() <= 128 && (r.kind == "EVENT" || r.kind == "RPC"),
+                    r.name.size() <= 128 &&
+                    (r.kind == "EVENT" || r.kind == "RPC" || r.kind == "STREAM"),
                 "invalid reliable service");
         require(v.at("requires") == Json::array({"trusted-link"}),
                 "unsupported reliable protection");
@@ -242,10 +243,11 @@ Deployment Deployment::parse(const Json& j) {
             d.schema(pair);
             return pair;
         };
-        r.request_schema = schema_key("request_schema");
+        if (r.kind != "STREAM")
+            r.request_schema = schema_key("request_schema");
         if (r.kind == "RPC")
             r.response_schema = schema_key("response_schema");
-        else {
+        else if (r.kind == "EVENT") {
             r.ack = v.at("ack");
             require(r.ack == "received" || r.ack == "delivered", "invalid EVENT completion stage");
         }
@@ -269,15 +271,25 @@ Deployment Deployment::parse(const Json& j) {
                     "ambiguous reliable business binding");
         auto timing = [&](const char* key) { return uint32_t(bounded(v.at(key), UINT32_MAX)); };
         r.retry_us = timing("retry_us");
-        r.retry_span_us = timing("retry_span_us");
+        if (r.kind != "STREAM")
+            r.retry_span_us = timing("retry_span_us");
         r.residence_us = timing("residence_us");
         r.silence_us = timing("silence_us");
-        r.hold_us = timing("result_hold_us");
+        r.hold_us = timing(r.kind == "STREAM" ? "history_us" : "result_hold_us");
         r.period_us = timing("period_us");
-        r.slots = bounded(v.at("slots"), 32);
+        if (r.kind == "STREAM") {
+            r.max_block = bounded(v.at("max_block"), 4096);
+            r.window = timing("credit_window");
+            r.initial_credit = timing("initial_credit");
+            r.idle_us = timing("idle_us");
+            require(r.max_block && r.window >= r.max_block && r.initial_credit <= r.window &&
+                        r.retry_us < r.idle_us && uint64_t(r.idle_us) + r.residence_us <= r.hold_us,
+                    "invalid stream resource profile");
+        } else
+            r.slots = bounded(v.at("slots"), 32);
         r.attempts = bounded(v.at("max_attempts"), 255);
-        require(r.slots && r.attempts && r.retry_us && r.residence_us && r.period_us &&
-                    r.hold_us >= r.residence_us && r.silence_us >= r.residence_us &&
+        require((r.kind == "STREAM" || r.slots) && r.attempts && r.retry_us && r.residence_us &&
+                    r.period_us && r.hold_us >= r.residence_us && r.silence_us >= r.residence_us &&
                     (uint64_t(r.silence_us) + r.residence_us) *
                             ((999999ULL + r.period_us) / r.period_us) <=
                         126000000ULL,

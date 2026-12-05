@@ -75,6 +75,10 @@ class Runtime {
     std::map<InterfaceId, Binding> ports_; // owner only
     size_t outstanding_{};
     Transactions book_;
+    std::unique_ptr<StreamWorker> storage_;
+    std::map<uint32_t, StreamSlot*> streams_;
+    std::map<uint64_t, TransferSnapshot> final_streams_;
+    uint64_t next_transfer_{};
     OperationId next_operation_{};
     std::map<NodeIdentity, xlink_messaging_identity_t> identities_;
     std::map<uint32_t, std::unique_ptr<ReliableLane>> services_;
@@ -197,7 +201,16 @@ class Runtime {
             pending.swap(queue_);
             commands_.clear();
         }
+        for (auto [key, s] : streams_)
+            s->cancel();
+        for (auto [key, s] : streams_) {
+            s->shutdown();
+            if (s->snapshot().transfer)
+                final_streams_[s->snapshot().transfer] = s->snapshot();
+        }
+        streams_.clear();
         services_.clear();
+        storage_.reset();
         for (auto& cmd : pending)
             finish(cmd, {0, 0, "session_stopped"});
         for (auto& [id, p] : ports_) {
@@ -288,7 +301,20 @@ class Runtime {
                         if (r.interface != cfg.ingress.interface)
                             continue;
                         BusinessHandler handler;
-                        if (node == NodeIdentity::from(r.target)) {
+                        if (r.kind == "STREAM") {
+                            if (node != NodeIdentity::from(r.target) &&
+                                node != NodeIdentity::from(r.source))
+                                continue;
+                            if (!storage_)
+                                storage_ = std::make_unique<StreamWorker>(
+                                    [weak = std::weak_ptr(wake_gate_)] {
+                                        if (auto gate = weak.lock()) {
+                                            std::lock_guard lock(gate->mutex);
+                                            if (gate->wait)
+                                                gate->wait->notify();
+                                        }
+                                    });
+                        } else if (node == NodeIdentity::from(r.target)) {
                             auto h = activation.handlers.find(r.id);
                             if (h == activation.handlers.end())
                                 continue;
@@ -300,7 +326,9 @@ class Runtime {
                             r.id, std::make_unique<ReliableLane>(
                                       d, r, node, *ports_.at(r.interface).resource->port, tickets_,
                                       book_, identities_[node], std::move(handler),
-                                      [this](FrameHandoff h) { event(h); }));
+                                      [this](FrameHandoff h) { event(h); }, storage_.get()));
+                        if (r.kind == "STREAM")
+                            streams_.emplace(r.id, &services_.at(r.id)->stream());
                         auto owner = std::to_string(node.domain) + "/" + std::to_string(node.node);
                         claimed.emplace("node/" + owner, node.generation);
                         for (auto can : {r.forward_can, r.feedback_can})
@@ -479,6 +507,73 @@ class Runtime {
             return id;
         });
     }
+    StreamSlot& slot(uint64_t id) {
+        if (id)
+            for (auto [_, s] : streams_)
+                if (s->snapshot().transfer == id)
+                    return *s;
+        throw std::invalid_argument("unknown transfer in session");
+    }
+    uint64_t startTransfer(uint32_t service, TransferRequest req, bool automatic, Json proof) {
+        return invoke([&] {
+            auto& lane = services_.at(service)->stream();
+            const auto& d = config_.deployment.get();
+            auto link = d.link(d.service(service).interface).id;
+            for (auto [key, s] : streams_)
+                if (s->busy() && d.link(d.service(key).interface).id == link)
+                    throw std::runtime_error("bulk transfer reservation on link is occupied");
+            if (final_streams_.size() + streams_.size() >= 256)
+                throw std::runtime_error("forget archived transfers to free history capacity");
+            auto previous = lane.snapshot();
+            if (next_transfer_ == UINT64_MAX)
+                throw std::runtime_error("transfer identifiers exhausted");
+            auto id = ++next_transfer_;
+            lane.start(tickets_.generation, id, std::move(req), proof, automatic);
+            if (previous.transfer)
+                final_streams_.emplace(previous.transfer, std::move(previous));
+            return id;
+        });
+    }
+    TransferSnapshot transfer(uint64_t id) {
+        return invoke(
+            [&] {
+                if (auto it = final_streams_.find(id); it != final_streams_.end())
+                    return it->second;
+                return slot(id).snapshot();
+            },
+            true);
+    }
+    std::vector<TransferSnapshot> transfers() {
+        return invoke(
+            [&] {
+                auto rows = final_streams_;
+                for (auto [_, s] : streams_)
+                    if (s->snapshot().transfer)
+                        rows.emplace(s->snapshot().transfer, s->snapshot());
+                std::vector<TransferSnapshot> out;
+                for (auto& [_, r] : rows)
+                    out.push_back(std::move(r));
+                return out;
+            },
+            true);
+    }
+    void forgetTransfer(uint64_t id) {
+        invoke(
+            [&] {
+                if (!final_streams_.erase(id))
+                    throw std::runtime_error("only archived transfers may be forgotten");
+            },
+            true);
+    }
+    void pauseTransfer(uint64_t id, bool pause) {
+        invoke([&] { slot(id).pause(pause); });
+    }
+    void cancelTransfer(uint64_t id) {
+        invoke([&] { slot(id).cancel(); });
+    }
+    void grantTransfer(uint64_t id, uint32_t credit) {
+        invoke([&] { slot(id).grant(credit); });
+    }
     TransactionChanges changes(uint64_t after) {
         return invoke([&] { return book_.since(after); }, true);
     }
@@ -517,7 +612,8 @@ class Runtime {
         return invoke([this] {
             auto j = Json::array();
             for (auto& [id, s] : services_)
-                j.push_back(s->stats());
+                if (!streams_.contains(id))
+                    j.push_back(s->stats());
             return j;
         });
     }
@@ -621,6 +717,33 @@ void SessionManager::forgetTransaction(SessionId s, OperationId id) {
 }
 Json SessionManager::transactionServices(SessionId s) {
     return impl_->get(s)->serviceStats();
+}
+uint64_t SessionManager::startTransfer(SessionId s, uint32_t k, TransferRequest r, bool automatic) {
+    auto proof = r.recovery ? r.recovery() : Json(nullptr);
+    if (r.recovery) {
+        if (proof.is_null())
+            throw std::runtime_error("checkpoint unavailable");
+        r.recovery = [proof] { return proof; };
+    }
+    return impl_->get(s)->startTransfer(k, std::move(r), automatic, std::move(proof));
+}
+TransferSnapshot SessionManager::transfer(SessionId s, uint64_t id) {
+    return impl_->get(s)->transfer(id);
+}
+std::vector<TransferSnapshot> SessionManager::transfers(SessionId s) {
+    return impl_->get(s)->transfers();
+}
+void SessionManager::forgetTransfer(SessionId s, uint64_t id) {
+    impl_->get(s)->forgetTransfer(id);
+}
+void SessionManager::cancelTransfer(SessionId s, uint64_t id) {
+    impl_->get(s)->cancelTransfer(id);
+}
+void SessionManager::pauseTransfer(SessionId s, uint64_t id, bool pause) {
+    impl_->get(s)->pauseTransfer(id, pause);
+}
+void SessionManager::grantTransfer(SessionId s, uint64_t id, uint32_t limit) {
+    impl_->get(s)->grantTransfer(id, limit);
 }
 void SessionManager::retirePeer(SessionId s, NodeIdentity old, uint64_t gen) {
     impl_->get(s)->retire(old, gen);

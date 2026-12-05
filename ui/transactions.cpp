@@ -231,7 +231,8 @@ void TransactionWorkspace::projectChanged() {
     model_.replace({});
     services_->clear();
     for (auto& s : deployment_.services)
-        services_->addItem(QString::fromStdString(s.name + " · " + s.kind), s.id);
+        if (s.kind != "STREAM")
+            services_->addItem(QString::fromStdString(s.name + " · " + s.kind), s.id);
     status_->setText(services_->count() ? "事务参与会话已关闭" : "工程中尚未声明可靠业务服务");
     describe();
     controls();

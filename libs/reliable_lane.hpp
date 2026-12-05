@@ -1,5 +1,5 @@
 #pragma once
-#include "sample_lane.hpp"
+#include "stream_slot.hpp"
 #include "studio/services/transaction.hpp"
 #include <xlink/messaging/can.h>
 #include <xlink/messaging/delivery.h>
@@ -34,6 +34,7 @@ class ReliableLane {
     const bool server_;
     ITransportPort& port_;
     TicketSource& tickets_;
+    std::unique_ptr<StreamSlot> stream_;
     Transactions& book_; // owner only
     BusinessHandler handler_;
     std::function<void(FrameHandoff)> handoff_;
@@ -82,9 +83,14 @@ class ReliableLane {
   public:
     ReliableLane(const Deployment&, const ReliableService&, NodeIdentity, ITransportPort&,
                  TicketSource&, Transactions&, xlink_messaging_identity_t&, BusinessHandler,
-                 std::function<void(FrameHandoff)>);
+                 std::function<void(FrameHandoff)>, StreamWorker* = nullptr);
     ~ReliableLane();
     ReliableLane(const ReliableLane&) = delete;
+    StreamSlot& stream() {
+        if (!stream_ || retired_)
+            throw std::runtime_error("stream service unavailable");
+        return *stream_;
+    }
     void submit(OperationId, Bytes, MonoTime, std::string);
     void cancel(const TransactionSnapshot&);
     void feed(const Frame&);

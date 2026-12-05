@@ -115,7 +115,54 @@ int run_session_cli(const Deployment& d, std::vector<PortConfig> ports,
             auto j = Json::parse(line);
             auto command = j.at("command").get<std::string>();
             Json reply;
-            if (command == "transaction.submit") {
+            if (command == "stream.start") {
+                TransferRequest r;
+                r.start_paused = j.value("start_paused", false);
+                r.object = ObjectDescriptor::parse(j.at("object"));
+                auto path = [&](const char* key) {
+                    return std::filesystem::u8path(j.at(key).get<std::string>());
+                };
+                r.manifest = path("manifest");
+                r.authorization_reference = j.at("authorization_reference");
+                if (j.contains("source_file"))
+                    r.source_file = path("source_file");
+                if (j.contains("incoming_stream")) {
+                    if (!j.at("incoming_stream").is_number_unsigned())
+                        throw std::invalid_argument("invalid incoming stream ID");
+                    r.incoming_stream = j.at("incoming_stream").get<uint64_t>();
+                }
+                if (j.contains("receiver_checkpoint"))
+                    r.recovery = [p = path("receiver_checkpoint")] {
+                        return query_receiver_checkpoint(p);
+                    };
+                auto transfer = manager.startTransfer(id, integer(j, "service"), std::move(r),
+                                                      j.value("auto_credit", true));
+                reply = manager.transfer(id, transfer).json();
+            } else if (command == "stream.list") {
+                reply = Json::array();
+                for (auto& r : manager.transfers(id))
+                    reply.push_back(r.json());
+            } else if (command == "stream.forget") {
+                const auto& key = j.at("transfer");
+                if (!key.is_number_unsigned())
+                    throw std::invalid_argument("invalid transfer ID");
+                manager.forgetTransfer(id, key.get<uint64_t>());
+                reply = {{"forgotten", key}};
+            } else if (command.starts_with("stream.")) {
+                auto& value = j.at("transfer");
+                if (!value.is_number_unsigned())
+                    throw std::invalid_argument("invalid transfer ID");
+                auto key = value.get<uint64_t>();
+                if (command == "stream.pause" || command == "stream.resume")
+                    manager.pauseTransfer(id, key, command == "stream.pause");
+                else if (command == "stream.cancel")
+                    manager.cancelTransfer(id, key);
+                else if (command == "stream.grant")
+                    manager.grantTransfer(id, key, integer(j, "limit"));
+                else if (command != "stream.inspect")
+                    throw std::invalid_argument("unknown stream command");
+                reply = manager.transfer(id, key).json();
+            } else if (command == "transaction.submit") {
                 auto service = integer(j, "service");
                 if (j.contains("data") == j.contains("fields"))
                     throw std::invalid_argument("provide either data or raw integer fields");
