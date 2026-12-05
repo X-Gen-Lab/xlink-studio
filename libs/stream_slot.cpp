@@ -263,7 +263,10 @@ void StreamSlot::update(const xlink_stream_progress_t& p, MonoTime now) {
         });
         job_kind_ = Journal;
     }
-    if (xlink_stream_deinit(&stream_, now) == XLINK_OK)
+    // A pending append may still advance the durable prefix after cancellation.
+    // Publish the terminal journal before making the slot available for reuse.
+    if ((journaled_ || storage_failed_) && !job_.valid() &&
+        xlink_stream_deinit(&stream_, now) == XLINK_OK)
         initialized_ = false;
 }
 void StreamSlot::step(bool bound) {
@@ -286,7 +289,7 @@ std::optional<MonoTime> StreamSlot::nextWake() const {
     uint64_t at{};
     if (xlink_stream_next(&stream_, now, &at))
         return at;
-    if (terminal_)
+    if (terminal_ && !job_.valid())
         return terminal_at_ + service_.hold_us + 1;
     return {};
 }
@@ -331,16 +334,19 @@ void StreamSlot::shutdown() {
         xlink_stream_progress_t p{};
         xlink_stream_progress(&stream_, &p);
         update(p, now);
+        if (job_.valid()) {
+            job_.wait();
+            collect();
+        }
+        now = steady_us();
+        if (initialized_)
+            initialized_ = xlink_stream_deinit(&stream_, now) != XLINK_OK;
         if (initialized_) {
             auto end = terminal_at_ + service_.hold_us + 1;
             if (end > now)
                 std::this_thread::sleep_for(std::chrono::microseconds(end - now));
             initialized_ = xlink_stream_deinit(&stream_, steady_us()) != XLINK_OK;
         }
-    }
-    if (job_.valid()) {
-        job_.wait();
-        collect();
     }
 }
 StreamSlot::~StreamSlot() {

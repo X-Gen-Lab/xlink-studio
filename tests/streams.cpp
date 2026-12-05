@@ -204,7 +204,9 @@ void recovery_contract(const Path& tmp) {
             "empty object digest");
 }
 
-void run(const Deployment& d, const Path& tmp, bool hash_failure) {
+enum class Scenario { Loss, HashMismatch, CancelDuringWrite };
+
+void run(const Deployment& d, const Path& tmp, Scenario scenario) {
     auto& s = d.service(200);
     auto in = d.ingress(s.interface);
     PortConfig a{"stream-test-a", in, PortMode::Participant, NodeIdentity::from(s.source)};
@@ -215,7 +217,7 @@ void run(const Deployment& d, const Path& tmp, bool hash_failure) {
         [&](const PortConfig& p) {
             return std::make_unique<Wire>(p.source == a.source ? std::move(pair.first)
                                                                : std::move(pair.second),
-                                          faults, !hash_failure);
+                                          faults, scenario == Scenario::Loss);
         },
         make_provider_wait);
     TransactionActivation active{tmp / "epochs.sqlite", "fresh virtual pair"};
@@ -229,7 +231,7 @@ void run(const Deployment& d, const Path& tmp, bool hash_failure) {
     auto tx = manager.startTransfer(left, s.id, send);
     auto initial = manager.transfer(left, tx);
     TransferRequest receive{send.object, {}, tmp / "recv.db", "test-log", initial.stream};
-    if (hash_failure)
+    if (scenario == Scenario::HashMismatch)
         receive.object.sha256 = std::string(64, '0');
     auto rx = manager.startTransfer(right, s.id, receive, false);
     auto sender = [&] { return manager.transfer(left, tx); };
@@ -245,12 +247,43 @@ void run(const Deployment& d, const Path& tmp, bool hash_failure) {
     manager.grantTransfer(right, rx, 512);
     eventually([&] { return receiver().accepted == 128; });
     require(receiver().durable == 0, "uncommitted block counted as durable");
+    if (scenario == Scenario::CancelDuringWrite) {
+        manager.cancelTransfer(right, rx);
+        eventually([&] { return receiver().state == "stopped"; });
+        std::this_thread::sleep_for(std::chrono::microseconds(s.hold_us) + 50ms);
+        require(!receiver().fin_ack && receiver().durable == 0, "cancellation fabricated evidence");
+        require(sqlite3_exec(raw, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK,
+                "release delayed append");
+        eventually([&] {
+            auto manifest = inspect_transfer_manifest(receive.manifest);
+            return manifest.value("local_outcome", std::string{}) == "stopped" &&
+                   manifest.at("last_durable_offset") == 128;
+        });
+        receive.manifest = tmp / "next.db";
+        ++*receive.incoming_stream;
+        uint64_t next{};
+        eventually([&] {
+            try {
+                next = manager.startTransfer(right, s.id, receive);
+                return true;
+            } catch (const std::runtime_error& e) {
+                if (std::string_view(e.what()) != "bulk transfer reservation on link is occupied")
+                    throw;
+                return false;
+            }
+        });
+        eventually([&] { return manager.transfer(right, next).state == "armed"; });
+        require(receiver().durable == 128, "archived transfer lost durable evidence");
+        manager.stop(left);
+        manager.stop(right);
+        return;
+    }
     std::this_thread::sleep_for(120ms);
     require(sqlite3_exec(raw, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK,
             "release test lock");
     eventually([&] { return sender().peer_confirmed == 512 && receiver().durable == 512; });
     manager.grantTransfer(right, rx, 514);
-    if (hash_failure) {
+    if (scenario == Scenario::HashMismatch) {
         eventually([&] { return !receiver().error.empty(); });
         eventually([&] { return sender().state == "stopped"; });
         require(!receiver().verified && !sender().fin_ack, "invalid object reported complete");
@@ -269,7 +302,8 @@ void run(const Deployment& d, const Path& tmp, bool hash_failure) {
     }
     manager.stop(left);
     manager.stop(right);
-    require(manager.transfer(left, tx).fin_ack == !hash_failure, "lost final operation snapshot");
+    require(manager.transfer(left, tx).fin_ack == (scenario == Scenario::Loss),
+            "lost final operation snapshot");
 }
 } // namespace
 int main(int argc, char** argv) {
@@ -283,8 +317,11 @@ int main(int argc, char** argv) {
         doc["services"][0]["initial_credit"] = 0;
         doc["services"][0]["mode"] = "classic";
         d = Deployment::parse(doc);
-        run(d, tmp / "loss", false);
-        run(d, tmp / "corrupt", true);
+        run(d, tmp / "loss", Scenario::Loss);
+        run(d, tmp / "corrupt", Scenario::HashMismatch);
+        doc["services"][0]["idle_us"] = 350000;
+        doc["services"][0]["history_us"] = 500000;
+        run(Deployment::parse(doc), tmp / "cancel", Scenario::CancelDuringWrite);
         recovery_contract(tmp / "recovery");
         refused([] {
             ObjectDescriptor::parse(Json{{"type", "log"},

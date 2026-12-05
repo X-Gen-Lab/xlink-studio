@@ -72,4 +72,4 @@ xlink-cli stream-export --manifest received.db --output received-log.bin
 
 ## 验证入口
 
-`studio.streams` 使用真实 SDK 和隔离 CAN 注入逻辑偏移缺口、DATA ACK 丢失与 FIN_ACK 丢失，检查重复块、异步写入背压、信用幂等、文件内容、对象不匹配和失败恢复。另有恢复合同测试覆盖过期代次、变更授权、变更对象、重用流号及错误前缀。`studio.stream-api` 与 Linux vcan 工作流通过两个独立 CLI 进程完成退出、重新装配、从检查点恢复和导出。`studio.stream-workspace` 从 Qt 离屏页面发起真实会话并检查对端缺席时的终态。物理硬件的断电持久性、总线负载和驱动完成点由 HIL 台架验收。
+`studio.streams` 使用真实 SDK 和隔离 CAN 注入逻辑偏移缺口、DATA ACK 丢失与 FIN_ACK 丢失，检查重复块、异步写入背压、信用幂等、文件内容、对象不匹配和失败恢复。另有取消测试持有真实 SQLite 写锁直至协议历史期结束，检查在途块的最终持久偏移、取消记录和下一笔传输的准入。恢复合同测试覆盖过期代次、变更授权、变更对象、重用流号及错误前缀。`studio.stream-api` 与 Linux vcan 工作流通过两个独立 CLI 进程完成退出、重新装配、从检查点恢复和导出。`studio.stream-workspace` 从 Qt 离屏页面发起真实会话并检查对端缺席时的终态。物理硬件的断电持久性、总线负载和驱动完成点由 HIL 台架验收。
