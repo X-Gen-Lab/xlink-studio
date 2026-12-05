@@ -283,8 +283,11 @@ void ReliableLane::bindWhenReady(MonoTime now) {
     }
 }
 void ReliableLane::feed(const Frame& f) {
+    // SocketCAN marks frames from other local sockets with MSG_DONTROUTE.
+    // A peer can be on this host. The deployed inbound CAN ID is exclusive
+    // and different from our TX ID; Delivery also checks the full peer identity.
     if (retired_ || f.ingress != ingress_ || f.can != rx_lane_.can_id || f.media.index() ||
-        !(f.flags & Extended) || (f.flags & (Error | RTR | Gap | Tick | LocalEcho | LocalTx)))
+        !(f.flags & Extended) || (f.flags & (Error | RTR | Gap | Tick | LocalTx)))
         return;
     xlink_transport_frame_t native{
         f.can, f.data.data(), f.size,

@@ -71,7 +71,13 @@ class TestPort final : public ITransportPort {
             f.us = now;
             emit(f);
         }
-        port_->poll(emit, now, budget);
+        port_->poll(
+            [&](const Frame& received) {
+                auto local = received;
+                local.flags |= LocalEcho;
+                return emit(local);
+            },
+            now, budget);
     }
     void setWake(std::function<void()> wake) override {
         port_->setWake(std::move(wake));
