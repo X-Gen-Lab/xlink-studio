@@ -361,8 +361,10 @@ xlink_status_t NetworkRouter::feed(const Frame& f, MonoTime now, bool& consumed)
     auto& s = *s_;
     s.time(now);
     consumed = true;
-    if (f.media.index() || f.size > 64 ||
-        (f.flags & (LocalTx | LocalEcho | RTR | Error | Gap | Tick)))
+    // SocketCAN also marks transmissions from other local sockets as local echo.
+    // Only the deployed inbound ID on this interface may enter this RX lane.
+    if (f.media.index() || f.size > 64 || !(f.flags & Extended) ||
+        (f.flags & (LocalTx | RTR | Error | Gap | Tick)))
         return XLINK_DENIED;
     for (auto& l : s.lanes)
         if (l->c.interface == f.ingress.interface && l->input.can_id == f.can) {

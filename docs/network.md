@@ -40,7 +40,9 @@ xlink-cli network-lab --project examples/routed-robot.json --group 1 --data 0102
 xlink-cli session --project examples/routed-robot.json --ports relay-a.json --participant --router --isolation-ref isolated-lab-bus --generation-store epochs.db
 ```
 
-输入 `{"command":"network.inspect"}` 查看本地绑定、每向实际接收与驱动接纳的帧数、最近路由结果和事务状态。发送端在其自己的长期会话中以 `{"command":"network.submit","service":1,"data":"01020304"}` 发起请求。演示终端可在 Bridge 上显式添加 `--route-echo 1`。Python 使用同包的 `RoutedSession.submit_routed()` 、`publish_group()` 和 `network()`。发送组播可用 `{"command":"network.group","group":1,"data":"01020304"}`，回执说明本地 SDK 已接纳。常规会话只在显式选择 `--router` 时装配这些本地运行时。进程重新启动时，须核实隔离条件并提高本地节点及映射代次，代次状态库应持续保留。
+输入 `{"command":"network.inspect"}` 查看本地绑定、每向实际接收与驱动接纳的帧数、最近路由结果和事务状态。发送端在其自己的长期会话中以 `{"command":"network.submit","service":1,"data":"01020304"}` 发起请求。演示终端可在 Bridge 上显式添加 `--route-echo 1`。Python 使用同包的 `RoutedSession.submit_routed()` 、`publish_group()` 和 `network()`。来自同一主机其他 SocketCAN 套接字的帧可能带有本地回显标志。运行时按输入接口、入向 CAN ID、链路代次和 SDK 记录身份接纳。
+
+发送组播可用 `{"command":"network.group","group":1,"data":"01020304"}`，回执说明本地 SDK 已接纳。多个操作共用一个方向的带宽。消耗完允许的突发量后，调用方需按部署的 `record_period_us` 安排后续样本。观察 `network.inspect` 的逐跳结果可发现组播在额度恢复前到期。常规会话只在显式选择 `--router` 时装配这些本地运行时。进程重新启动时，须核实隔离条件并提高本地节点及映射代次，代次状态库应持续保留。
 
 C++ 产品通过 `SessionConfig.routing` 注入业务处理器及可选的 `ProxyAdmission`。代理需要同一所有者线程上的两套域身份、已准入路径和经过业务策略确认的**原始上游绝对期限**。重试应返回同一依据的期限。授权回调按规则、操作令牌和请求内容返回有效期限或拒绝。示例的命令行授权字符串只用于隔离仿真；上线产品应接入自己的授权及可信时间合同。
 

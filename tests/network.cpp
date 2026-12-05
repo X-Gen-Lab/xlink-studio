@@ -1,6 +1,7 @@
 #include "studio/runtime/network.hpp"
 #include "studio/providers.hpp"
 #include "studio/runtime/session.hpp"
+#include <algorithm>
 #include <atomic>
 #include <iostream>
 #include <mutex>
@@ -22,10 +23,10 @@ void refused(auto action) {
     }
     throw std::runtime_error("expected refusal");
 }
-void eventually(auto fn) {
+void eventually(const char* waiting_for, auto fn) {
     auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (!fn()) {
-        check(std::chrono::steady_clock::now() < end, "network operation timed out");
+        check(std::chrono::steady_clock::now() < end, waiting_for);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 }
@@ -93,11 +94,18 @@ void fault_cases(const Deployment& d) {
                         {});
     bind(relay, *p, {1, 10}, t);
     xlink_status_t last{};
+    auto local_tx = frames.front();
+    local_tx.flags |= LocalTx;
+    bool ignored{};
+    check(relay.feed(local_tx, t + 110, ignored) == XLINK_DENIED, "submitted TX entered RX");
     for (auto& f : frames) {
+        f.flags |= LocalEcho; // Another SocketCAN socket on the same host.
         bool consumed{};
         last = relay.feed(f, t + 110, consumed);
         check(consumed, "frame refused");
     }
+    check(relay.snapshot().at("channels")[0].at("frames_received") == frames.size(),
+          "co-located peer frames were discarded");
     relay.step(t + 110);
     check(last == XLINK_DENIED && forwarded == 0, "zero hops forwarded");
     milestone("NW-03 hop limit and NW-04 busy driver");
@@ -147,6 +155,33 @@ void fault_cases(const Deployment& d) {
     root.step(t + 1);
     check(local == 1, "multicast local copies mismatch");
     milestone("NW-06 duplicate and NW-07 atomic fan-out");
+
+    unsigned sent_frames{};
+    NetworkRouter paced(p, {1, 1}, t,
+                        [&](auto&, auto) {
+                            ++sent_frames;
+                            return SubmitStatus::DriverAccepted;
+                        },
+                        {});
+    bind(paced, *p, {1, 1}, t);
+    for (unsigned i = 0; i < 2; ++i) {
+        check(paced.originate(request, 2, deadline, t) == XLINK_OK, "burst admission");
+        paced.step(t);
+    }
+    auto full_burst = sent_frames;
+    check(full_burst > 0 && paced.originate(group, 2, deadline, t) == XLINK_OK,
+          "group not queued behind burst");
+    paced.step(t);
+    paced.step(deadline);
+    check(sent_frames == full_burst &&
+              paced.snapshot().at("recent").back().at("status") == "timeout",
+          "source exceeded rate or extended group deadline");
+    auto refill = t + p->channels.at(1).period_us;
+    group.identity.sequence++;
+    check(paced.originate(group, 2, refill + p->residence_us, refill) == XLINK_OK,
+          "group refused after refill");
+    paced.step(refill);
+    check(sent_frames > full_burst, "no group frames after refill");
 }
 void deployments(const Deployment& d) {
     auto mutate = [&](auto edit) {
@@ -251,13 +286,14 @@ void owners(const Deployment& d, const Path& db) {
         manager.start(s);
     }
     for (auto& [_, s] : sessions)
-        eventually([&] { return manager.networkSnapshot(s).at("active") == true; });
+        eventually("session did not bind",
+                   [&] { return manager.networkSnapshot(s).at("active") == true; });
     auto origin = sessions.at("Host"), bridge = sessions.at("Bridge");
     for (unsigned id : {1, 2}) {
         trusted = transaction_now() + p.calls.at(id).deadline_us - 1000;
         auto submit = manager.submitRouted(origin, id, {1, 2, 3, 4});
         check(submit.at("generation") == 7, "wrong source epoch");
-        eventually([&] {
+        eventually("live RPC did not settle", [&] {
             auto rows = manager.networkSnapshot(origin).at("rpc");
             for (auto& row : rows)
                 if (row.at("service") == id && row.at("completions") == 1) {
@@ -269,9 +305,15 @@ void owners(const Deployment& d, const Path& db) {
             return false;
         });
     }
+    // Both preceding requests used the same physical lanes. The test source must
+    // respect their deployed token refill period before offering the next sample.
+    uint32_t period{};
+    for (auto channel : p.groups.at(1).tree)
+        period = std::max(period, p.channels.at(channel).period_us);
+    std::this_thread::sleep_for(std::chrono::microseconds(period));
     auto group = manager.publishGroup(origin, 1, {4, 3, 2, 1});
     check(group.at("state") == "locally_admitted", "missing local group evidence");
-    eventually([&] {
+    eventually("live group subscribers did not adopt", [&] {
         return manager.networkSnapshot(bridge).at("local_group_adoptions") == 1 &&
                manager.networkSnapshot(sessions.at("Relay A")).at("local_group_adoptions") == 1;
     });
