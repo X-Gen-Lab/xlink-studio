@@ -1,5 +1,6 @@
 #include "../ui/runner.hpp"
 #include "../ui/traffic.hpp"
+#include "../ui/transactions.hpp"
 #include "default.hpp"
 #include <QtWidgets>
 #include <set>
@@ -8,6 +9,7 @@ using namespace ui;
 class Studio : public QMainWindow {
     Deployment project_ = Deployment::example();
     bool explicit_project_{};
+    TransactionWorkspace* transactions_{};
     Runner runner_;
     Path capture_, replay_;
     Traffic traffic_;
@@ -275,7 +277,8 @@ class Studio : public QMainWindow {
         nav_ = new QListWidget;
         nav_->setFixedWidth(158);
         nav_->addItems({"Network   网络", "Console   通信", "Inspector   协议", "Scope   示波器",
-                        "Device   设备", "Schema   定义", "Lab   仿真", "Replay   回放"});
+                        "Device   设备", "Schema   定义", "Lab   仿真", "Replay   回放",
+                        "Transactions   事务"});
         nav_->setStyleSheet(
             "QListWidget{background:#173543;color:#e5f0f2;border:0;padding-top:15px}QListWidget::"
             "item{padding:12px 7px}QListWidget::item:selected{background:#256354;color:white}");
@@ -296,6 +299,7 @@ class Studio : public QMainWindow {
             Engine valid(d);
             runner_.clear();
             project_ = d;
+            transactions_->projectChanged();
             explicit_project_ = true;
             traffic_.clear();
             scope_->clear();
@@ -610,6 +614,8 @@ class Studio : public QMainWindow {
             }
         }));
         rep->addStretch();
+        transactions_ = new TransactionWorkspace(project_);
+        page("Transactions · 事务")->addWidget(transactions_);
         connect(nav_, &QListWidget::currentRowChanged, pages_, &QStackedWidget::setCurrentIndex);
         nav_->setCurrentRow(0);
         projection(project_);

@@ -1,5 +1,6 @@
 #pragma once
 #include "studio/runtime/participant.hpp"
+#include "studio/services/transaction.hpp"
 #include <future>
 
 namespace studio {
@@ -9,6 +10,7 @@ struct SessionConfig {
     DeploymentSnapshot deployment;
     std::vector<PortConfig> ports;
     size_t command_capacity{32}, event_capacity{1024};
+    std::optional<TransactionActivation> transactions;
 };
 struct SessionSnapshot {
     SessionId id{};
@@ -37,6 +39,7 @@ struct FrameHandoff {
     uint32_t flow;
     MonoTime us;
     SubmitStatus status;
+    bool reliable_service{};
 };
 using RuntimeEvent = std::variant<Frame, FrameHandoff>;
 
@@ -50,6 +53,15 @@ class SessionManager {
     SessionId open(SessionConfig);
     void start(SessionId);
     std::future<PublicationSummary> publish(SessionId, InterfaceId, SamplePublication);
+    OperationId submitTransaction(SessionId, uint32_t service, Bytes, MonoTime absolute_deadline,
+                                  std::string operation_key = {});
+    TransactionChanges transactionChanges(SessionId, uint64_t after);
+    TransactionSnapshot transaction(SessionId, OperationId);
+    std::vector<TransactionSnapshot> transactions(SessionId);
+    void cancelTransaction(SessionId, OperationId);
+    void forgetTransaction(SessionId, OperationId);
+    Json transactionServices(SessionId);
+    void retirePeer(SessionId, NodeIdentity previous, uint64_t verified_generation);
     SessionSnapshot inspect(SessionId) const;
     std::vector<RuntimeEvent> takeEvents(SessionId, size_t limit);
     void stop(SessionId);

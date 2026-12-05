@@ -47,6 +47,18 @@ static Address address(const Json& a, uint16_t legacy_domain) {
     require(v.domain && v.node && v.endpoint && v.generation, "inactive address");
     return v;
 }
+const ReliableService& Deployment::service(uint32_t id) const {
+    for (auto& s : services)
+        if (s.id == id)
+            return s;
+    throw std::invalid_argument("unknown reliable service");
+}
+const Schema& Deployment::schema(std::pair<uint16_t, uint16_t> key) const {
+    for (auto& s : schemas)
+        if (std::pair{s.id, s.version} == key)
+            return s;
+    throw std::invalid_argument("unknown reliable schema");
+}
 Deployment Deployment::parse(const Json& j) {
     if (j.dump().size() > 1000000)
         throw std::invalid_argument("deployment exceeds capture snapshot budget");
@@ -200,18 +212,97 @@ Deployment Deployment::parse(const Json& j) {
         }
         d.bindings.push_back(std::move(binding));
     }
+    const auto services = j.value("services", Json::array());
+    require(services.is_array() && services.size() <= 32, "invalid reliable service inventory");
+    std::set<uint32_t> service_ids;
+    std::set<std::pair<LinkId, uint32_t>> service_channels;
+    for (const auto& v : services) {
+        ReliableService r;
+        r.id = bounded(v.at("id"), UINT32_MAX);
+        r.name = v.at("name");
+        r.kind = v.at("kind");
+        require(r.id && service_ids.insert(r.id).second && !r.name.empty() &&
+                    r.name.size() <= 128 && (r.kind == "EVENT" || r.kind == "RPC"),
+                "invalid reliable service");
+        require(v.at("requires") == Json::array({"trusted-link"}),
+                "unsupported reliable protection");
+        r.source = address(v.at("source"), legacy_domain);
+        r.target = address(v.at("target"), legacy_domain);
+        require(r.source.domain == r.target.domain && r.source.node != r.target.node,
+                "invalid single-hop service endpoints");
+        for (auto& a : {r.source, r.target}) {
+            auto [it, added] = generations.emplace(std::pair{a.domain, a.node}, a.generation);
+            require(added || it->second == a.generation, "inconsistent service node generation");
+        }
+        auto schema_key = [&](const char* key) {
+            auto& ref = v.at(key);
+            require(ref.is_array() && ref.size() == 2, "expected [schema,version]");
+            auto pair = std::pair{uint16_t(bounded(ref[0], UINT16_MAX)),
+                                  uint16_t(bounded(ref[1], UINT16_MAX))};
+            d.schema(pair);
+            return pair;
+        };
+        r.request_schema = schema_key("request_schema");
+        if (r.kind == "RPC")
+            r.response_schema = schema_key("response_schema");
+        else {
+            r.ack = v.at("ack");
+            require(r.ack == "received" || r.ack == "delivered", "invalid EVENT completion stage");
+        }
+        r.interface = bounded(v.at("interface"), UINT16_MAX);
+        auto link = d.link(r.interface).id;
+        r.mode = v.at("mode");
+        r.mapping = bounded(v.at("mapping_generation"), UINT64_MAX);
+        require((r.mode == "fd" || r.mode == "classic") && r.mapping, "invalid reliable channel");
+        r.forward_can = bounded(v.at("forward_can"), 0x1fffffff);
+        r.feedback_can = bounded(v.at("feedback_can"), 0x1fffffff);
+        for (auto can : {r.forward_can, r.feedback_can}) {
+            require(service_channels.emplace(link, can).second, "overlapping reliable CAN paths");
+            for (auto& b : d.bindings)
+                require(d.link(b.interface).id != link ||
+                            (b.can != can &&
+                             (b.mode != "compact" || ((b.can ^ can) & 0x03ffffffU) != 0)),
+                        "reliable path conflicts with deployed flow");
+        }
+        for (auto& other : d.services)
+            require(other.source != r.source || other.target != r.target || other.kind != r.kind,
+                    "ambiguous reliable business binding");
+        auto timing = [&](const char* key) { return uint32_t(bounded(v.at(key), UINT32_MAX)); };
+        r.retry_us = timing("retry_us");
+        r.retry_span_us = timing("retry_span_us");
+        r.residence_us = timing("residence_us");
+        r.silence_us = timing("silence_us");
+        r.hold_us = timing("result_hold_us");
+        r.period_us = timing("period_us");
+        r.slots = bounded(v.at("slots"), 32);
+        r.attempts = bounded(v.at("max_attempts"), 255);
+        require(r.slots && r.attempts && r.retry_us && r.residence_us && r.period_us &&
+                    r.hold_us >= r.residence_us && r.silence_us >= r.residence_us &&
+                    (uint64_t(r.silence_us) + r.residence_us) *
+                            ((999999ULL + r.period_us) / r.period_us) <=
+                        126000000ULL,
+                "invalid reliable timing or resource profile");
+        d.services.push_back(std::move(r));
+    }
     using NodeKey = std::pair<uint16_t, uint16_t>;
     std::map<NodeKey, LogicalNode> inventory;
-    for (const auto& f : d.flows)
-        for (auto endpoint : {f.source, f.destination}) {
-            auto& node = inventory[{endpoint.domain, endpoint.node}];
-            node.domain = endpoint.domain;
-            node.id = endpoint.node;
-            node.generation = endpoint.generation;
-            if (std::find(node.endpoints.begin(), node.endpoints.end(), endpoint.endpoint) ==
-                node.endpoints.end())
-                node.endpoints.push_back(endpoint.endpoint);
-        }
+    auto inventory_endpoint = [&](const Address& endpoint) {
+        auto& node = inventory[{endpoint.domain, endpoint.node}];
+        node.domain = endpoint.domain;
+        node.id = endpoint.node;
+        node.generation = endpoint.generation;
+        if (std::find(node.endpoints.begin(), node.endpoints.end(), endpoint.endpoint) ==
+            node.endpoints.end())
+            node.endpoints.push_back(endpoint.endpoint);
+    };
+    for (auto& f : d.flows) {
+        inventory_endpoint(f.source);
+        inventory_endpoint(f.destination);
+    }
+    for (auto& r : d.services) {
+        inventory_endpoint(r.source);
+        inventory_endpoint(r.target);
+    }
     if (d.legacy_input) {
         std::set<NodeKey> assigned;
         for (const auto& item : j.value("node_profiles", Json::array())) {
@@ -290,6 +381,13 @@ Deployment Deployment::parse(const Json& j) {
                                                    return d.link(owner).id == d.link(id).id;
                                                });
                         };
+                        for (auto& r : d.services)
+                            if (NodeIdentity::from(r.source) ==
+                                    NodeIdentity{node.domain, node.id, node.generation} ||
+                                NodeIdentity::from(r.target) ==
+                                    NodeIdentity{node.domain, node.id, node.generation})
+                                require(attached(r.interface),
+                                        "service runtime is not attached to interface");
                         for (const auto& binding : d.bindings) {
                             const auto& f = d.flow(binding.flow);
                             auto owns = [&](const Address& a) {

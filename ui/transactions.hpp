@@ -1,0 +1,67 @@
+#pragma once
+#include "studio/runtime/session.hpp"
+#include <QAbstractTableModel>
+#include <QWidget>
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QPushButton;
+class QSpinBox;
+class QTableView;
+namespace ui {
+class TransactionTableModel final : public QAbstractTableModel {
+    std::vector<studio::Json> rows_;
+
+  public:
+    using QAbstractTableModel::QAbstractTableModel;
+    int rowCount(const QModelIndex& parent = {}) const override;
+    int columnCount(const QModelIndex& parent = {}) const override;
+    QVariant data(const QModelIndex&, int role) const override;
+    QVariant headerData(int, Qt::Orientation, int role) const override;
+    void replace(const std::vector<studio::TransactionSnapshot>&);
+    const studio::Json* row(int) const;
+};
+class TransactionPresenter {
+    studio::SessionManager manager_;
+    std::optional<studio::SessionId> session_;
+    uint64_t cursor_{};
+
+  public:
+    explicit TransactionPresenter(studio::OpenPort);
+    bool connected() const {
+        return session_.has_value();
+    }
+    void open(const studio::Deployment&, uint32_t, const std::string&, const std::string&,
+              const studio::Path&);
+    std::vector<studio::TransactionSnapshot> stop();
+    studio::OperationId submit(const studio::Deployment&, uint32_t, const studio::Json&, uint32_t,
+                               std::string);
+    void cancel(studio::OperationId);
+    void forget(studio::OperationId);
+    std::optional<std::vector<studio::TransactionSnapshot>> updates();
+};
+class TransactionWorkspace final : public QWidget {
+    TransactionPresenter presenter_;
+    const studio::Deployment& deployment_;
+    TransactionTableModel model_;
+    studio::Path store_;
+    QComboBox* services_;
+    QLineEdit *port_, *reference_, *fields_, *key_;
+    QPushButton *toggle_, *submit_, *cancel_, *forget_;
+    QSpinBox* timeout_;
+    QTableView* table_;
+    QPlainTextEdit* details_;
+    QLabel *status_, *identity_;
+    void describe();
+    void refresh();
+    void selection();
+    void controls();
+
+  public:
+    explicit TransactionWorkspace(const studio::Deployment&,
+                                  studio::OpenPort = studio::open_transport_port,
+                                  studio::Path store = {});
+    void projectChanged();
+};
+} // namespace ui

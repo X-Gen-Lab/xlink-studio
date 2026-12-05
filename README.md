@@ -1,6 +1,6 @@
 # XLink Studio
 
-XLink Next 的 C++20 / Qt 6 单跳 CAN 开发工作台。GUI、命令行与 Python 自动化共用 Host Engine、部署校验、记录和回放。Studio 0.3.0 使用 XLink SDK 2.3.0 的内核、编解码、单跳传输和端点组件。
+XLink Next 的 C++20 / Qt 6 单跳 CAN 开发工作台。GUI、命令行与 Python 自动化共用 Host Engine、部署校验、记录和回放。Studio 0.3.1 使用 XLink SDK 2.3.0 的单跳传输与可靠消息组件，在 Classic CAN 和 CAN FD 上提供 RPC 和可靠 EVENT。
 
 ## 启动
 
@@ -32,7 +32,7 @@ ctest --test-dir build --output-on-failure
 
 在桌面选择「虚拟连接」，进入 Inspector 选中记录、点击字段以查看原始字节。Scope 可切换信号或冻结显示，Device 列出最后一次观测。Schema 页面可编辑、校验及另存部署。Lab 通过种子及故障选项运行仿真。先选择「记录到…」再开始连接即可保存会话。Replay 支持变速、暂停、单步，以及从起点重建状态后定位。
 
-长期会话可绑定多条 CAN 接口，在独立协议线程收发 SDK SAMPLE，并报告每帧本地交接证据。命令示例和容量限制见[主动运行时](docs/participant-runtime.md)。
+长期会话可绑定多条 CAN 接口，在独立协议线程收发 SDK SAMPLE，并报告每帧本地交接证据。事务工作区支持按部署 Schema 发起调用、查看回复原始帧和取消本地等待。示例工程和双端命令见[可靠事务](docs/transactions.md)。SAMPLE 命令示例和容量限制见[主动运行时](docs/participant-runtime.md)。
 
 ## Linux CAN
 

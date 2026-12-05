@@ -73,6 +73,7 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
                            --data HEX [--interface-id ID] [--sequence N] [--count N]
                            --residence-us N [--period-us N] [--lifetime-us N]
   xlink-cli session --project FILE [--participant] (--interface NAME [--interface-id ID] | --ports FILE)
+                    [--isolation-ref REFERENCE --generation-store FILE] [--echo-service ID] [--accept-event ID]
   xlink-cli can-devices [--plugin NAME]
   xlink-cli analyze --session DIR
   xlink-cli pcapng --session DIR > capture.pcapng
@@ -143,6 +144,7 @@ int main(int argc, char** argv) {
         if (args.take_flag("--raw-only") || (cmd == "listen" && project.empty())) {
             auto j = d.document;
             j["flows"] = Json::array();
+            j.erase("services");
             if (!d.legacy_input)
                 j["bindings"] = Json::array();
             d = Deployment::parse(j);
@@ -157,7 +159,10 @@ int main(int argc, char** argv) {
         if (cmd == "validate") {
             args.done();
             Engine validate(d);
-            std::cout << Json{{"revision", d.revision}, {"flows", d.flows.size()}}.dump() << "\n";
+            Json summary{{"revision", d.revision}, {"flows", d.flows.size()}};
+            if (!d.services.empty())
+                summary["services"] = d.services.size();
+            std::cout << summary.dump() << "\n";
             return 0;
         }
         if (cmd == "session") {
@@ -202,8 +207,46 @@ int main(int argc, char** argv) {
                     }
                 }
             }
+            std::optional<TransactionActivation> reliable;
+            auto isolation = args.take("--isolation-ref"), store = args.take("--generation-store");
+            auto echo = args.take("--echo-service"), consume = args.take("--accept-event");
+            if (!isolation.empty()) {
+                if (!participant)
+                    throw std::invalid_argument("reliable operations require --participant");
+                reliable.emplace();
+                reliable->isolation_reference = isolation;
+                reliable->generation_store =
+                    store.empty() ? default_generation_store() : std::filesystem::u8path(store);
+                if (!echo.empty()) {
+                    auto id = number(echo);
+                    auto& r = d.service(id);
+                    if (r.kind != "RPC" || r.response_schema != r.request_schema)
+                        throw std::invalid_argument(
+                            "echo requires identical request and response schemas");
+                    reliable->handlers.emplace(id, [](std::span<const uint8_t> request) {
+                        return BusinessReply{0, Bytes(request.begin(), request.end())};
+                    });
+                }
+                if (!consume.empty()) {
+                    auto id = number(consume);
+                    if (d.service(id).kind != "EVENT")
+                        throw std::invalid_argument("expected EVENT");
+                    reliable->handlers.emplace(
+                        id, [](std::span<const uint8_t>) { return BusinessReply{}; });
+                }
+            } else if (!store.empty() || !echo.empty() || !consume.empty())
+                throw std::invalid_argument("provide --isolation-ref for reliable activation");
             for (auto& p : ports)
                 if (p.mode == PortMode::Participant && !p.local_node) {
+                    if (reliable)
+                        for (auto& r : d.services)
+                            if (r.interface == p.ingress.interface) {
+                                auto node = NodeIdentity::from(
+                                    reliable->handlers.contains(r.id) ? r.target : r.source);
+                                if (p.local_node && p.local_node != node)
+                                    throw std::invalid_argument("select local_node in --ports");
+                                p.local_node = node;
+                            }
                     for (const auto& b : d.bindings) {
                         if (b.interface != p.ingress.interface)
                             continue;
@@ -218,7 +261,7 @@ int main(int argc, char** argv) {
                     }
                 }
             args.done();
-            return run_session_cli(d, std::move(ports));
+            return run_session_cli(d, std::move(ports), std::move(reliable));
         }
         if (cmd == "publish-sample") {
             if (!args.take_flag("--participant") || project.empty())

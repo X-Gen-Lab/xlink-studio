@@ -1,0 +1,123 @@
+{
+  "format": 2,
+  "revision": "s3-single-hop-services",
+  "links": [
+    {
+      "id": 1,
+      "name": "chassis-can",
+      "generation": 17
+    }
+  ],
+  "interfaces": [
+    {
+      "id": 10,
+      "link": 1
+    }
+  ],
+  "flows": [],
+  "bindings": [],
+  "schemas": [
+    {
+      "id": 1,
+      "version": 1,
+      "name": "velocity-i16-v1",
+      "size": 4,
+      "fields": [
+        {
+          "name": "linear_velocity",
+          "type": "i16",
+          "offset": 0,
+          "unit": "mm/s"
+        },
+        {
+          "name": "angular_velocity",
+          "type": "i16",
+          "offset": 2,
+          "unit": "mrad/s"
+        }
+      ]
+    }
+  ],
+  "devices": [],
+  "services": [
+    {
+      "id": 100,
+      "name": "ReadVelocity",
+      "kind": "RPC",
+      "interface": 10,
+      "source": [
+        1,
+        257,
+        64,
+        7
+      ],
+      "target": [
+        1,
+        258,
+        65,
+        9
+      ],
+      "request_schema": [
+        1,
+        1
+      ],
+      "mode": "classic",
+      "forward_can": 134218240,
+      "feedback_can": 134218241,
+      "mapping_generation": 11,
+      "requires": [
+        "trusted-link"
+      ],
+      "retry_us": 200000,
+      "retry_span_us": 900000,
+      "residence_us": 150000,
+      "result_hold_us": 350000,
+      "period_us": 50000,
+      "slots": 4,
+      "max_attempts": 4,
+      "response_schema": [
+        1,
+        1
+      ],
+      "silence_us": 5000000
+    },
+    {
+      "id": 101,
+      "name": "LogVelocity",
+      "kind": "EVENT",
+      "interface": 10,
+      "source": [
+        1,
+        257,
+        66,
+        7
+      ],
+      "target": [
+        1,
+        258,
+        67,
+        9
+      ],
+      "request_schema": [
+        1,
+        1
+      ],
+      "mode": "fd",
+      "forward_can": 134218242,
+      "feedback_can": 134218243,
+      "mapping_generation": 11,
+      "requires": [
+        "trusted-link"
+      ],
+      "retry_us": 200000,
+      "retry_span_us": 900000,
+      "residence_us": 150000,
+      "result_hold_us": 350000,
+      "period_us": 50000,
+      "slots": 4,
+      "max_attempts": 4,
+      "ack": "delivered",
+      "silence_us": 5000000
+    }
+  ]
+}

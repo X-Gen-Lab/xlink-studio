@@ -97,9 +97,12 @@ int run_publication(const Deployment& d, PortConfig port, SamplePublication requ
     std::cerr << summary(completed).dump() << '\n';
     return completed.error ? 2 : 0;
 }
-int run_session_cli(const Deployment& d, std::vector<PortConfig> ports) {
+int run_session_cli(const Deployment& d, std::vector<PortConfig> ports,
+                    std::optional<TransactionActivation> activation) {
     SessionManager manager(open_transport_port, make_provider_wait);
-    auto id = manager.open({DeploymentSnapshot(d), std::move(ports)});
+    SessionConfig cfg{DeploymentSnapshot(d), std::move(ports)};
+    cfg.transactions = std::move(activation);
+    auto id = manager.open(std::move(cfg));
     manager.start(id);
     std::cout << snapshot(manager.inspect(id)).dump() << std::endl;
     std::map<uint64_t, std::future<PublicationSummary>> results;
@@ -112,7 +115,44 @@ int run_session_cli(const Deployment& d, std::vector<PortConfig> ports) {
             auto j = Json::parse(line);
             auto command = j.at("command").get<std::string>();
             Json reply;
-            if (command == "publish") {
+            if (command == "transaction.submit") {
+                auto service = integer(j, "service");
+                if (j.contains("data") == j.contains("fields"))
+                    throw std::invalid_argument("provide either data or raw integer fields");
+                auto& r = d.service(service);
+                auto bytes = j.contains("fields")
+                                 ? encode_fields(d.schema(r.request_schema), j.at("fields"))
+                                 : unhex(j.at("data"), 4096);
+                auto deadline = transaction_now() + integer(j, "timeout_us");
+                reply = {{"operation",
+                          manager.submitTransaction(id, service, std::move(bytes), deadline,
+                                                    j.value("operation_key", std::string{}))}};
+            } else if (command == "transaction.changes") {
+                auto& after = j.at("after");
+                if (!after.is_number_unsigned())
+                    throw std::invalid_argument("invalid change cursor");
+                reply = manager.transactionChanges(id, after.get<uint64_t>()).json();
+            } else if (command == "transaction.inspect") {
+                auto& operation = j.at("operation");
+                if (!operation.is_number_unsigned())
+                    throw std::invalid_argument("invalid operation");
+                reply = manager.transaction(id, operation.get<uint64_t>()).json();
+            } else if (command == "transaction.list") {
+                reply = Json::array();
+                for (auto& op : manager.transactions(id))
+                    reply.push_back(op.json());
+            } else if (command == "transaction.cancel" || command == "transaction.forget") {
+                auto& op = j.at("operation");
+                if (!op.is_number_unsigned())
+                    throw std::invalid_argument("invalid operation");
+                if (command == "transaction.cancel")
+                    manager.cancelTransaction(id, op.get<uint64_t>());
+                else
+                    manager.forgetTransaction(id, op.get<uint64_t>());
+                reply = {{"operation", op}};
+            } else if (command == "transaction.services")
+                reply = manager.transactionServices(id);
+            else if (command == "publish") {
                 if (results.size() >= 256 || next_command == UINT64_MAX)
                     throw std::runtime_error("collect outstanding results first");
                 SamplePublication p;
@@ -158,7 +198,7 @@ int run_session_cli(const Deployment& d, std::vector<PortConfig> ports) {
                                          {"session", h.ticket.session_generation},
                                          {"ticket", h.ticket.serial},
                                          {"interface", h.interface},
-                                         {"flow", h.flow},
+                                         {h.reliable_service ? "service" : "flow", h.flow},
                                          {"us", h.us}});
                     }
                 }

@@ -1,4 +1,4 @@
-#include "sample_lane.hpp"
+#include "reliable_lane.hpp"
 #include <condition_variable>
 #include <deque>
 #include <list>
@@ -7,6 +7,7 @@
 #include <thread>
 
 namespace studio {
+void claim_generations(const Path&, const std::map<std::string, uint64_t>&);
 namespace {
 struct Command {
     InterfaceId interface;
@@ -69,10 +70,16 @@ class Runtime {
     std::deque<Command> queue_;
     std::deque<RuntimeEvent> events_;
     std::thread owner_;
+    std::thread::id owner_id_;
     TicketSource tickets_;
     std::map<InterfaceId, Binding> ports_; // owner only
     size_t outstanding_{};
-    void event(RuntimeEvent e) {
+    Transactions book_;
+    OperationId next_operation_{};
+    std::map<NodeIdentity, xlink_messaging_identity_t> identities_;
+    std::map<uint32_t, std::unique_ptr<ReliableLane>> services_;
+    std::deque<std::packaged_task<void()>> commands_;
+    uint64_t event(RuntimeEvent e) {
         std::lock_guard lock(guard_);
         if (auto* h = std::get_if<FrameHandoff>(&e))
             snapshot_.driver_accepted += h->status == SubmitStatus::DriverAccepted;
@@ -82,6 +89,7 @@ class Runtime {
             ++snapshot_.event_drops;
         else
             events_.push_back(std::move(e));
+        return snapshot_.received;
     }
     void finish(Command& cmd, PublicationSummary result) {
         std::lock_guard lock(guard_);
@@ -113,12 +121,16 @@ class Runtime {
     void loop() {
         for (;;) {
             std::deque<Command> batch;
+            std::deque<std::packaged_task<void()>> commands;
             {
                 std::lock_guard lock(guard_);
                 if (snapshot_.state != SessionState::Running)
                     return;
                 batch.swap(queue_);
+                commands.swap(commands_);
             }
+            for (auto& cmd : commands)
+                cmd();
             for (auto& cmd : batch)
                 admit(std::move(cmd));
             std::optional<MonoTime> wake;
@@ -133,7 +145,11 @@ class Runtime {
                 driver.poll(
                     [&](const Frame& frame) {
                         ++received;
-                        event(frame);
+                        Frame raw = frame;
+                        raw.id = event(raw);
+                        for (auto& [key, lane] : services_)
+                            if (config_.deployment.get().service(key).interface == id)
+                                lane->feed(raw);
                         return true;
                     },
                     steady_us(), 32);
@@ -151,6 +167,14 @@ class Runtime {
                         writable |= lane.waitingWritable();
                         ++it;
                     }
+                }
+                for (auto& [key, lane] : services_) {
+                    if (config_.deployment.get().service(key).interface != id)
+                        continue;
+                    lane->step();
+                    if (auto time = lane->nextWake())
+                        schedule(*time);
+                    writable |= lane->waitingWritable();
                 }
                 if (driver.descriptor() >= 0)
                     interests.push_back({driver.descriptor(), writable});
@@ -171,7 +195,9 @@ class Runtime {
             std::lock_guard lock(guard_);
             snapshot_.state = SessionState::Stopping;
             pending.swap(queue_);
+            commands_.clear();
         }
+        services_.clear();
         for (auto& cmd : pending)
             finish(cmd, {0, 0, "session_stopped"});
         for (auto& [id, p] : ports_) {
@@ -245,12 +271,57 @@ class Runtime {
                     }
                 });
             }
+            if (config_.transactions) {
+                auto& activation = *config_.transactions;
+                if (activation.isolation_reference.empty() ||
+                    activation.isolation_reference.size() > 256)
+                    throw std::invalid_argument("reliable activation requires confirmed mapping "
+                                                "and drained path reference");
+                std::map<std::string, uint64_t> claimed;
+                std::set<uint32_t> installed;
+                const auto& d = config_.deployment.get();
+                for (auto& cfg : config_.ports) {
+                    if (cfg.mode != PortMode::Participant)
+                        continue;
+                    auto node = *cfg.local_node;
+                    for (auto& r : d.services) {
+                        if (r.interface != cfg.ingress.interface)
+                            continue;
+                        BusinessHandler handler;
+                        if (node == NodeIdentity::from(r.target)) {
+                            auto h = activation.handlers.find(r.id);
+                            if (h == activation.handlers.end())
+                                continue;
+                            handler = h->second;
+                            installed.insert(r.id);
+                        } else if (node != NodeIdentity::from(r.source))
+                            continue;
+                        services_.emplace(
+                            r.id, std::make_unique<ReliableLane>(
+                                      d, r, node, *ports_.at(r.interface).resource->port, tickets_,
+                                      book_, identities_[node], std::move(handler),
+                                      [this](FrameHandoff h) { event(h); }));
+                        auto owner = std::to_string(node.domain) + "/" + std::to_string(node.node);
+                        claimed.emplace("node/" + owner, node.generation);
+                        for (auto can : {r.forward_can, r.feedback_can})
+                            claimed.emplace("mapping/" + owner + "/" +
+                                                std::to_string(d.link(r.interface).id) + "/" +
+                                                std::to_string(can),
+                                            r.mapping);
+                    }
+                }
+                if (installed.size() != activation.handlers.size() || services_.empty())
+                    throw std::invalid_argument(
+                        "no authorized reliable service for requested local role");
+                claim_generations(activation.generation_store, claimed);
+            }
             {
                 std::lock_guard lock(wake_gate_->mutex);
                 wake_gate_->wait = wait_.get();
             }
             {
                 std::lock_guard lock(guard_);
+                owner_id_ = std::this_thread::get_id();
                 snapshot_.state = SessionState::Running;
                 changed_.notify_all();
             }
@@ -301,6 +372,10 @@ class Runtime {
                         return NodeIdentity::from(f.source) == *p.local_node ||
                                NodeIdentity::from(f.destination) == *p.local_node;
                     });
+                for (auto& r : d.services)
+                    declared |= r.interface == p.ingress.interface &&
+                                (NodeIdentity::from(r.source) == *p.local_node ||
+                                 NodeIdentity::from(r.target) == *p.local_node);
                 if (!declared)
                     throw std::invalid_argument(
                         "local node identity absent from interface bindings");
@@ -375,6 +450,96 @@ class Runtime {
         wait_->notify();
         return result;
     }
+    // Post bounded work to the owner. No SDK object or borrowed callback span crosses threads.
+    template <typename F> auto invoke(F call, bool terminal_read = false) -> decltype(call()) {
+        std::unique_lock lock(guard_);
+        if (terminal_read &&
+            (snapshot_.state == SessionState::Closed || snapshot_.state == SessionState::Faulted))
+            return call();
+        if (owner_id_ == std::this_thread::get_id())
+            throw std::logic_error("transaction service cannot reenter its owner");
+        if (snapshot_.state != SessionState::Running ||
+            commands_.size() + outstanding_ >= config_.command_capacity)
+            throw std::runtime_error("session stopped or command capacity reached");
+        std::packaged_task<decltype(call())()> task(std::move(call));
+        auto result = task.get_future();
+        commands_.emplace_back([task = std::move(task)]() mutable { task(); });
+        wait_->notify();
+        lock.unlock();
+        return result.get();
+    }
+    OperationId submit(uint32_t service, Bytes data, MonoTime deadline, std::string key) {
+        if (data.size() > 4096 || key.size() > 128)
+            throw std::invalid_argument("transaction exceeds capacity");
+        return invoke([&, this] {
+            if (book_.rows.size() >= 256 || next_operation_ == UINT64_MAX)
+                throw std::runtime_error("collect and forget settled operations");
+            auto id = ++next_operation_;
+            services_.at(service)->submit(id, std::move(data), deadline, std::move(key));
+            return id;
+        });
+    }
+    TransactionChanges changes(uint64_t after) {
+        return invoke([&] { return book_.since(after); }, true);
+    }
+    TransactionSnapshot transaction(OperationId id) {
+        return invoke([&] { return book_.rows.at(id); }, true);
+    }
+    std::vector<TransactionSnapshot> transactions() {
+        return invoke(
+            [this] {
+                std::vector<TransactionSnapshot> rows;
+                rows.reserve(book_.rows.size());
+                for (auto& [id, row] : book_.rows)
+                    rows.push_back(row);
+                return rows;
+            },
+            true);
+    }
+    void cancel(OperationId id) {
+        invoke([&] {
+            const auto& row = book_.rows.at(id);
+            if (!row.terminal())
+                services_.at(row.service)->cancel(row);
+        });
+    }
+    void forget(OperationId id) {
+        invoke(
+            [&] {
+                if (!book_.rows.at(id).terminal())
+                    throw std::runtime_error("operation is active");
+                book_.record(book_.rows.at(id), true);
+                book_.rows.erase(id);
+            },
+            true);
+    }
+    Json serviceStats() {
+        return invoke([this] {
+            auto j = Json::array();
+            for (auto& [id, s] : services_)
+                j.push_back(s->stats());
+            return j;
+        });
+    }
+    void retire(NodeIdentity old, uint64_t gen) {
+        invoke([&] {
+            bool found = false;
+            if (gen <= old.generation)
+                throw std::invalid_argument("expected newer verified peer");
+            for (auto& [id, s] : services_) {
+                auto& r = config_.deployment.get().service(id);
+                auto stat = s->stats();
+                auto peer = NodeIdentity::from(stat.at("incoming") == true ? r.source : r.target);
+                if (peer == old && !stat.at("retired").get<bool>() &&
+                    stat.at("peer_generation") == old.generation) {
+                    s->retire(gen);
+                    found = true;
+                }
+            }
+            if (!found)
+                throw std::invalid_argument("unknown active peer generation");
+        });
+    }
     SessionSnapshot inspect() const {
         std::lock_guard lock(guard_);
         return snapshot_;
@@ -434,5 +599,30 @@ std::vector<RuntimeEvent> SessionManager::takeEvents(SessionId id, size_t n) {
 std::future<PublicationSummary> SessionManager::publish(SessionId id, InterfaceId port,
                                                         SamplePublication cfg) {
     return impl_->get(id)->publish(port, std::move(cfg));
+}
+OperationId SessionManager::submitTransaction(SessionId s, uint32_t service, Bytes b, MonoTime d,
+                                              std::string key) {
+    return impl_->get(s)->submit(service, std::move(b), d, std::move(key));
+}
+TransactionChanges SessionManager::transactionChanges(SessionId s, uint64_t after) {
+    return impl_->get(s)->changes(after);
+}
+TransactionSnapshot SessionManager::transaction(SessionId s, OperationId id) {
+    return impl_->get(s)->transaction(id);
+}
+std::vector<TransactionSnapshot> SessionManager::transactions(SessionId s) {
+    return impl_->get(s)->transactions();
+}
+void SessionManager::cancelTransaction(SessionId s, OperationId id) {
+    impl_->get(s)->cancel(id);
+}
+void SessionManager::forgetTransaction(SessionId s, OperationId id) {
+    impl_->get(s)->forget(id);
+}
+Json SessionManager::transactionServices(SessionId s) {
+    return impl_->get(s)->serviceStats();
+}
+void SessionManager::retirePeer(SessionId s, NodeIdentity old, uint64_t gen) {
+    impl_->get(s)->retire(old, gen);
 }
 } // namespace studio

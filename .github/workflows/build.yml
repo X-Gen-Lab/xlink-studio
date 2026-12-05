@@ -29,6 +29,7 @@ jobs:
           build-sdk/build/tests/xlink_transport_socketcan vcan0
           build/studio_port_contract vcan0
           python3 tests/participant.py build/xlink-cli vcan0 examples
+          python3 tests/transaction_cli.py build/xlink-cli vcan0
           python3 tests/session_cli.py build/xlink-cli vcan0 examples/velocity.json
           python3 tests/socketcan.py build/xlink-cli vcan0 examples/velocity.json
       - run: cmake --install build --prefix dist

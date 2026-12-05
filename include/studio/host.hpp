@@ -97,6 +97,16 @@ struct Device {
     std::string name, uid;
     std::vector<DeviceRuntime> runtimes;
 };
+struct ReliableService {
+    uint32_t id{}, forward_can{}, feedback_can{};
+    std::string name, kind, mode, ack;
+    InterfaceId interface{};
+    uint64_t mapping{};
+    Address source, target;
+    std::pair<uint16_t, uint16_t> request_schema{}, response_schema{};
+    uint32_t retry_us{}, retry_span_us{}, residence_us{}, silence_us{}, hold_us{}, period_us{};
+    uint8_t slots{}, attempts{};
+};
 struct Deployment {
     Json document;
     std::string revision;
@@ -106,6 +116,9 @@ struct Deployment {
     std::vector<ChannelBinding> bindings;
     std::vector<Link> links;
     std::vector<Interface> interfaces;
+    std::vector<ReliableService> services;
+    const ReliableService& service(uint32_t id) const;
+    const Schema& schema(std::pair<uint16_t, uint16_t>) const;
     bool legacy_input{};
     const Schema* schema(const Flow&) const;
     const Flow& flow(uint32_t) const;
