@@ -241,6 +241,8 @@ void run(const Deployment& d, const Path& tmp, Scenario scenario) {
     sqlite3* raw{};
     require(sqlite3_open((tmp / "recv.db").string().c_str(), &raw) == SQLITE_OK, "open test lock");
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> lock(raw, sqlite3_close);
+    // This connection holds a writer reservation without changing any rows.
+    // Roll it back to release the reservation without acquiring an exclusive commit lock.
     require(sqlite3_exec(raw, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK,
             "delay durable write");
     manager.grantTransfer(right, rx, 512);
@@ -252,7 +254,7 @@ void run(const Deployment& d, const Path& tmp, Scenario scenario) {
         eventually([&] { return receiver().state == "stopped"; });
         std::this_thread::sleep_for(std::chrono::microseconds(s.hold_us) + 50ms);
         require(!receiver().fin_ack && receiver().durable == 0, "cancellation fabricated evidence");
-        require(sqlite3_exec(raw, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK,
+        require(sqlite3_exec(raw, "ROLLBACK", nullptr, nullptr, nullptr) == SQLITE_OK,
                 "release delayed append");
         eventually([&] {
             auto manifest = inspect_transfer_manifest(receive.manifest);
@@ -279,7 +281,7 @@ void run(const Deployment& d, const Path& tmp, Scenario scenario) {
         return;
     }
     std::this_thread::sleep_for(120ms);
-    require(sqlite3_exec(raw, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK,
+    require(sqlite3_exec(raw, "ROLLBACK", nullptr, nullptr, nullptr) == SQLITE_OK,
             "release test lock");
     eventually([&] { return sender().peer_confirmed == 512 && receiver().durable == 512; });
     manager.grantTransfer(right, rx, 514);
