@@ -1,3 +1,4 @@
+#include "../ui/network.hpp"
 #include "../ui/runner.hpp"
 #include "../ui/streams.hpp"
 #include "../ui/traffic.hpp"
@@ -12,6 +13,7 @@ class Studio : public QMainWindow {
     bool explicit_project_{};
     TransactionWorkspace* transactions_{};
     StreamWorkspace* streams_{};
+    NetworkInspector* network_inspector_{};
     Runner runner_;
     Path capture_, replay_;
     Traffic traffic_;
@@ -82,6 +84,7 @@ class Studio : public QMainWindow {
         return box;
     }
     void projection(const Deployment& d) {
+        network_inspector_->setProject(d);
         network_->clear();
         topology_->clear();
         for (const auto& device : d.devices) {
@@ -387,6 +390,8 @@ class Studio : public QMainWindow {
         topology_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
         topology->addWidget(topology_);
         topology->addWidget(network_);
+        network_inspector_ = new NetworkInspector;
+        topology->insertWidget(0, network_inspector_);
         net->addWidget(topology);
         auto console = page("通信控制台");
         auto form = new QFormLayout;

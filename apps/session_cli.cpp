@@ -98,10 +98,12 @@ int run_publication(const Deployment& d, PortConfig port, SamplePublication requ
     return completed.error ? 2 : 0;
 }
 int run_session_cli(const Deployment& d, std::vector<PortConfig> ports,
-                    std::optional<TransactionActivation> activation) {
+                    std::optional<TransactionActivation> activation,
+                    std::optional<NetworkActivation> routing) {
     SessionManager manager(open_transport_port, make_provider_wait);
     SessionConfig cfg{DeploymentSnapshot(d), std::move(ports)};
     cfg.transactions = std::move(activation);
+    cfg.routing = std::move(routing);
     auto id = manager.open(std::move(cfg));
     manager.start(id);
     std::cout << snapshot(manager.inspect(id)).dump() << std::endl;
@@ -115,7 +117,21 @@ int run_session_cli(const Deployment& d, std::vector<PortConfig> ports,
             auto j = Json::parse(line);
             auto command = j.at("command").get<std::string>();
             Json reply;
-            if (command == "stream.start") {
+            if (command == "network.inspect") {
+                reply = manager.networkSnapshot(id);
+            } else if (command == "network.group") {
+                auto group = integer(j, "group");
+                if (!group || group > UINT16_MAX)
+                    throw std::invalid_argument("invalid multicast group");
+                reply =
+                    manager.publishGroup(id, group, unhex(j.at("data").get<std::string>(), 4096));
+            } else if (command == "network.submit") {
+                auto service = integer(j, "service");
+                if (!service || service > UINT16_MAX)
+                    throw std::invalid_argument("invalid routed service");
+                reply =
+                    manager.submitRouted(id, service, unhex(j.at("data").get<std::string>(), 4096));
+            } else if (command == "stream.start") {
                 TransferRequest r;
                 r.start_paused = j.value("start_paused", false);
                 r.object = ObjectDescriptor::parse(j.at("object"));
@@ -245,7 +261,10 @@ int run_session_cli(const Deployment& d, std::vector<PortConfig> ports,
                                          {"session", h.ticket.session_generation},
                                          {"ticket", h.ticket.serial},
                                          {"interface", h.interface},
-                                         {h.reliable_service ? "service" : "flow", h.flow},
+                                         {h.routed             ? "can"
+                                          : h.reliable_service ? "service"
+                                                               : "flow",
+                                          h.flow},
                                          {"us", h.us}});
                     }
                 }

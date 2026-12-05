@@ -1,0 +1,175 @@
+#include "network.hpp"
+#include <queue>
+namespace ui {
+using namespace studio;
+namespace {
+QString name(StationId id) {
+    return QString("%1 / %2").arg(id.first).arg(id.second);
+}
+QList<QStandardItem*> cells(const QStringList& text) {
+    QList<QStandardItem*> row;
+    for (auto& v : text)
+        row.append(new QStandardItem(v));
+    return row;
+}
+} // namespace
+NetworkInspector::NetworkInspector(QWidget* parent) : QWidget(parent) {
+    auto layout = new QVBoxLayout(this);
+    auto bar = new QHBoxLayout;
+    bar->addWidget(new QLabel(tr("部署路径")));
+    service_ = new QComboBox;
+    service_->setObjectName("networkService");
+    bar->addWidget(service_);
+    summary_ = new QLabel;
+    summary_->setWordWrap(true);
+    bar->addWidget(summary_, 1);
+    layout->addLayout(bar);
+    auto split = new QSplitter;
+    scene_ = new QGraphicsScene(this);
+    view_ = new QGraphicsView(scene_);
+    view_->setRenderHint(QPainter::Antialiasing);
+    view_->setDragMode(QGraphicsView::ScrollHandDrag);
+    split->addWidget(view_);
+    paths_ = new QTreeView;
+    paths_->setObjectName("networkPaths");
+    model_ = new QStandardItemModel(this);
+    paths_->setModel(model_);
+    paths_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    split->addWidget(paths_);
+    split->setStretchFactor(0, 1);
+    split->setStretchFactor(1, 1);
+    layout->addWidget(split);
+    connect(service_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { select(); });
+}
+void NetworkInspector::setProject(const Deployment& d) {
+    plan_ = d.network;
+    {
+        QSignalBlocker quiet(service_);
+        service_->clear();
+        if (plan_)
+            for (auto& [id, r] : plan_->calls)
+                service_->addItem(QString::fromStdString(r.name), id);
+    }
+    setVisible(bool(plan_));
+    select();
+}
+void NetworkInspector::select() {
+    model_->clear();
+    scene_->clear();
+    summary_->clear();
+    if (!plan_)
+        return;
+    model_->setHorizontalHeaderLabels({tr("部署声明"), tr("接口 / 介质"), tr("期限与容量")});
+    std::set<uint16_t> selected;
+    if (service_->currentIndex() >= 0) {
+        auto id = service_->currentData().toUInt();
+        auto report = plan_->path(id);
+        summary_->setText(tr("往返上界 %1 µs   ·   期限 %2 µs   ·   处理 %3 µs")
+                              .arg(report.at("total_us").get<uint64_t>())
+                              .arg(report.at("deadline_us").get<uint32_t>())
+                              .arg(report.at("handler_us").get<uint32_t>()));
+        for (auto direction : {"forward", "feedback"}) {
+            auto& path = report.at(direction);
+            auto row = cells({QString(direction) == "forward" ? tr("请求路径") : tr("反馈路径"),
+                              {},
+                              QString("%1 µs").arg(path.at("bound_us").get<uint64_t>())});
+            model_->appendRow(row);
+            for (auto& hop : path.at("hops")) {
+                auto ch = hop.at("channel").get<uint16_t>();
+                selected.insert(ch);
+                auto& c = plan_->channels.at(ch);
+                auto from = hop.at("from").get<StationId>(), to = hop.at("to").get<StationId>();
+                auto entry =
+                    cells({name(from) + " → " + name(to),
+                           QString("%1 · %2").arg(c.interface).arg(c.fd ? "CAN FD" : "Classic"),
+                           QString("%1 µs · %2 B")
+                               .arg(hop.at("bound_us").get<uint32_t>())
+                               .arg(c.max_record)});
+                entry[0]->setToolTip(QString::fromStdString(hop.dump(2)));
+                row.front()->appendRow(entry);
+            }
+        }
+    }
+    for (auto& rule : plan_->proxies) {
+        auto& a = plan_->calls.at(rule.upstream);
+        auto& b = plan_->calls.at(rule.downstream);
+        model_->appendRow(cells({tr("跨域代理"), QString::fromStdString(a.name + " → " + b.name),
+                                 tr("回程预留 %1 µs").arg(rule.reply_reserve_us)}));
+    }
+    for (auto& [id, g] : plan_->groups) {
+        auto row = cells({tr("组播 %1").arg(g.address), tr("%1 条通道").arg(g.tree.size()),
+                          tr("代次 %1").arg(g.generation)});
+        model_->appendRow(row);
+        for (auto s : g.subscribers)
+            row.front()->appendRow(cells({name(s), tr("本地订阅"), QString::number(g.endpoint)}));
+    }
+    paths_->expandAll();
+    for (int i = 0; i < 3; ++i)
+        paths_->resizeColumnToContents(i);
+    std::map<StationId, QPointF> positions;
+    // Each connected component gets its own row. Breadth-first depth aligns hops.
+    int base = 0;
+    for (auto& [root, station] : plan_->stations) {
+        if (positions.contains(root))
+            continue;
+        std::queue<std::pair<StationId, int>> pending;
+        std::map<int, int> rows;
+        pending.push({root, 0});
+        positions[root] = {};
+        int height = 1;
+        while (!pending.empty()) {
+            auto [id, depth] = pending.front();
+            pending.pop();
+            auto row = rows[depth]++;
+            positions[id] = QPointF(depth * 164, (base + row) * 98);
+            height = std::max(height, row + 1);
+            for (auto& [_, c] : plan_->channels) {
+                if (c.a != id && c.b != id)
+                    continue;
+                auto next = c.other(id);
+                if (!positions.contains(next)) {
+                    positions[next] = {};
+                    pending.push({next, depth + 1});
+                }
+            }
+        }
+        base += height;
+    }
+    auto fg = palette().color(QPalette::Text), bg = palette().color(QPalette::Base);
+    for (auto& [id, c] : plan_->channels) {
+        auto a = positions.at(c.a), b = positions.at(c.b);
+        auto pen = QPen(selected.contains(id) ? QColor("#158698") : palette().color(QPalette::Mid),
+                        selected.contains(id) ? 3 : 1);
+        auto* line = scene_->addLine(QLineF(a, b), pen);
+        line->setToolTip(
+            tr("通道 %1 · 接口 %2 · 映射代次 %3").arg(id).arg(c.interface).arg(c.generation));
+        auto label = scene_->addSimpleText(c.fd ? "FD" : "Classic");
+        label->setBrush(fg);
+        label->setPos((a + b) / 2 - QPointF(15, 21));
+    }
+    for (auto& [id, pos] : positions) {
+        auto& s = plan_->stations.at(id);
+        auto box = scene_->addRect(-53, -24, 106, 48, QPen(fg), QBrush(bg));
+        box->setPos(pos);
+        auto label = scene_->addSimpleText(QString::fromStdString(s.device) + "\n" + name(id));
+        label->setBrush(fg);
+        label->setPos(
+            pos - QPointF(label->boundingRect().width() / 2, label->boundingRect().height() / 2));
+        box->setToolTip(tr("声明代次 %1").arg(s.generation));
+    }
+    scene_->setSceneRect(scene_->itemsBoundingRect().adjusted(-12, -12, 12, 12));
+    fit();
+}
+void NetworkInspector::fit() {
+    if (!scene_->items().empty())
+        view_->fitInView(scene_->sceneRect(), Qt::KeepAspectRatio);
+}
+void NetworkInspector::resizeEvent(QResizeEvent* e) {
+    QWidget::resizeEvent(e);
+    fit();
+}
+void NetworkInspector::showEvent(QShowEvent* e) {
+    QWidget::showEvent(e);
+    fit();
+}
+} // namespace ui

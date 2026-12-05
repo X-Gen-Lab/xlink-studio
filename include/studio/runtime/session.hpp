@@ -1,4 +1,5 @@
 #pragma once
+#include "studio/runtime/gateway.hpp"
 #include "studio/runtime/participant.hpp"
 #include "studio/services/stream.hpp"
 #include "studio/services/transaction.hpp"
@@ -7,11 +8,16 @@
 namespace studio {
 using SessionId = uint64_t;
 enum class SessionState { Open, Starting, Running, Stopping, Closed, Faulted };
+struct NetworkActivation {
+    std::map<uint16_t, BusinessHandler> handlers;
+    ProxyAdmission authorize;
+};
 struct SessionConfig {
     DeploymentSnapshot deployment;
     std::vector<PortConfig> ports;
     size_t command_capacity{32}, event_capacity{1024};
     std::optional<TransactionActivation> transactions;
+    std::optional<NetworkActivation> routing;
 };
 struct SessionSnapshot {
     SessionId id{};
@@ -41,6 +47,7 @@ struct FrameHandoff {
     MonoTime us;
     SubmitStatus status;
     bool reliable_service{};
+    bool routed{};
 };
 using RuntimeEvent = std::variant<Frame, FrameHandoff>;
 
@@ -62,6 +69,9 @@ class SessionManager {
     void cancelTransaction(SessionId, OperationId);
     void forgetTransaction(SessionId, OperationId);
     Json transactionServices(SessionId);
+    Json networkSnapshot(SessionId);
+    Json submitRouted(SessionId, uint16_t, const Bytes&);
+    Json publishGroup(SessionId, uint16_t, const Bytes&);
     uint64_t startTransfer(SessionId, uint32_t service, TransferRequest,
                            bool automatic_credit = true);
     TransferSnapshot transfer(SessionId, uint64_t transfer);

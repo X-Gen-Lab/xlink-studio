@@ -26,6 +26,11 @@ jobs:
           fi
           sudo ip link add vcan0 type vcan
           sudo ip link set vcan0 mtu 72 up
+          for link in vcan1 vcan2; do
+            sudo ip link add "$link" type vcan
+            sudo ip link set "$link" mtu 72 up
+          done
+          python3 tests/network_cli.py build/xlink-cli vcan0 vcan1 vcan2
           build-sdk/build/tests/xlink_transport_socketcan vcan0
           build/studio_port_contract vcan0
           python3 tests/participant.py build/xlink-cli vcan0 examples

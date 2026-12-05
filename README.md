@@ -1,6 +1,6 @@
 # XLink Studio
 
-XLink Next 的 C++20 / Qt 6 单跳 CAN 开发工作台。GUI、命令行与 Python 自动化共用 Host Engine、部署校验、记录和回放。Studio 0.4.0 使用 XLink SDK 2.3.0 的单跳传输与可靠消息组件，在 Classic CAN 和 CAN FD 上提供 RPC、可靠 EVENT 和带绝对信用的对象传输。
+XLink Next 的 C++20 / Qt 6 CAN 通信工程工作台。GUI、命令行与 Python 自动化共用 Host Engine、部署校验、记录和回放。Studio 0.5.0 使用 XLink SDK 2.3.0，在 Classic CAN 和 CAN FD 上提供单跳可靠通信、对象传输，以及静态多跳 RPC、组播和跨域代理。[路由与网关操作手册](docs/network.md)
 
 单跳对象传输支持文件源、接收清单、SHA-256 校验与 Qt Streams 页面。[双端命令和检查点恢复](docs/streams.md)
 

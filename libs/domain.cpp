@@ -1,5 +1,6 @@
 #include "default.hpp"
 #include "studio/host.hpp"
+#include "studio/services/topology.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -445,6 +446,8 @@ Deployment Deployment::parse(const Json& j) {
                 require(allowed, "endpoint schema does not admit this Flow");
             }
     }
+    if (j.contains("network"))
+        d.network = NetworkPlan::compile(d);
     return d;
 }
 const Schema* Deployment::schema(const Flow& f) const {

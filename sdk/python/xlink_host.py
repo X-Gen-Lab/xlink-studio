@@ -41,12 +41,16 @@ class Host:
 class TransactionSession:
     """A long-lived JSONL participant. Deadlines and SDK progress belong to the host."""
     def __init__(self, host, project, ports, generation_store, isolation_reference,
-                 echo_service=None, accept_event=None):
+                 echo_service=None, accept_event=None, *, router=False, route_echo=None):
         import threading
         self._lock = threading.Lock()
         args = [host.executable, "session", "--participant", "--project", project,
                 "--ports", ports, "--generation-store", generation_store,
                 "--isolation-ref", isolation_reference]
+        if router:
+            args.append("--router")
+        if route_echo is not None:
+            args += ["--route-echo", route_echo]
         if echo_service is not None:
             args += ["--echo-service", echo_service]
         if accept_event is not None:
@@ -146,3 +150,19 @@ class StreamSession(TransactionSession):
 
     def grant_credit(self, transfer, absolute_limit):
         return self._command("stream.grant", transfer=transfer, limit=absolute_limit)
+
+class RoutedSession(TransactionSession):
+    """Local network owner with explicit port identities and a persistent generation store."""
+
+    def __init__(self, host, project, ports, generation_store, isolation_reference, echo=None):
+        super().__init__(host, project, ports, generation_store, isolation_reference,
+                         router=True, route_echo=echo)
+
+    def submit_routed(self, service, data):
+        return self._command("network.submit", service=service, data=bytes(data).hex())
+
+    def publish_group(self, group, data):
+        return self._command("network.group", group=group, data=bytes(data).hex())
+
+    def network(self):
+        return self._command("network.inspect")

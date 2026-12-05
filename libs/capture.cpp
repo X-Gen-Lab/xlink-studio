@@ -170,7 +170,9 @@ struct Recorder::State {
                          {"source", source},
                          {"connection", 1},
                          {"record_file", "records.xcap"},
-                         {"clock", source == "virtual" ? "virtual-us" : "host-monotonic-us"},
+                         {"clock", (source == "virtual" || source == "network-lab")
+                                       ? "virtual-us"
+                                       : "host-monotonic-us"},
                          {"deploy_sha256", content_digest(d.document)},
                          {"studio_version", build::version},
                          {"sdk_version", build::sdk_version},
@@ -288,6 +290,7 @@ void Recorder::finish() {
 struct Replay::State {
     Deployment deployment;
     CaptureInfo info;
+    std::string source, session_id;
     std::ifstream file;
     std::vector<Frame> batch;
     size_t cursor{};
@@ -296,6 +299,8 @@ struct Replay::State {
     uint64_t last_us{};
     explicit State(const Path& p) {
         auto manifest = read_json(p / "manifest.json");
+        source = manifest.value("source", "");
+        session_id = manifest.value("session_id", "");
         const auto& format = manifest.at("format");
         if (format != 1 && format != 3)
             throw std::runtime_error("unknown capture version");
@@ -367,6 +372,12 @@ Replay::Replay(const Path& p) : state_(std::make_unique<State>(p)) {}
 Replay::~Replay() = default;
 const Deployment& Replay::deployment() const {
     return state_->deployment;
+}
+const std::string& Replay::source() const {
+    return state_->source;
+}
+const std::string& Replay::session_identity() const {
+    return state_->session_id;
 }
 const CaptureInfo& Replay::info() const {
     return state_->info;

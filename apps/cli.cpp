@@ -1,5 +1,6 @@
 #include "session_cli.hpp"
 #include "studio/providers.hpp"
+#include "studio/runtime/network.hpp"
 #ifdef STUDIO_QT_IO
 #include <QCoreApplication>
 #endif
@@ -38,7 +39,7 @@ Options options(int argc, char** argv) {
         if (!k.starts_with("--"))
             throw std::invalid_argument("expected option, got " + k);
         if (k != "--capture-only" && k != "--fd" && k != "--raw-only" && k != "--summary" &&
-            k != "--participant" && k != "--ready") {
+            k != "--participant" && k != "--ready" && k != "--drop-response" && k != "--router") {
             if (++i >= argc)
                 throw std::invalid_argument("missing value for " + k);
             v = argv[i];
@@ -64,6 +65,8 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
                      [--fault none|duplicate|drop-last|delay|corrupt] [--capture NEW_DIR] [--capture-only] [--summary]
   xlink-cli inspect --can-id ID --data HEX [--project FILE | --raw-only] [--interface-id ID] [--fd]
   xlink-cli replay --session DIR [--from-us N] [--summary]
+  xlink-cli topology --project FILE [--service N | --compare FILE]
+  xlink-cli network-lab --project FILE (--service N | --group N) --data HEX [--authorization REF] [--drop-response] [--capture DIR]
   xlink-cli validate --project FILE
   xlink-cli idl --project FILE --flow ID --name TypeName
   xlink-cli object-describe --file FILE --type NAME
@@ -163,6 +166,50 @@ int main(int argc, char** argv) {
         }
         auto project = args.take("--project");
         auto d = project.empty() ? Deployment::example() : Deployment::load(project);
+        if (cmd == "topology") {
+            auto capture = args.take("--session");
+            if (!capture.empty()) {
+                args.done();
+                if (!project.empty())
+                    throw std::invalid_argument("use the capture-bound deployment");
+                std::cout << observed_network(capture).dump(2) << "\n";
+                return 0;
+            }
+            auto id = args.take("--service"), candidate = args.take("--compare");
+            args.done();
+            if (!candidate.empty() && !id.empty())
+                throw std::invalid_argument("select service or comparison");
+            if (!candidate.empty()) {
+                std::cout << compare_networks(d, Deployment::load(candidate)).dump(2) << "\n";
+                return 0;
+            }
+            if (!d.network)
+                throw std::invalid_argument("project has no routed network");
+            if (!id.empty() && number(id) > UINT16_MAX)
+                throw std::invalid_argument("service outside network profile");
+            std::cout << (id.empty() ? d.network->snapshot() : d.network->path(number(id))).dump(2)
+                      << "\n";
+            return 0;
+        }
+        if (cmd == "network-lab") {
+            auto service = number(args.take("--service", "0")),
+                 group = number(args.take("--group", "0"));
+            if (service > UINT16_MAX || group > UINT16_MAX)
+                throw std::invalid_argument("network identity outside profile");
+            NetworkExperiment x{uint16_t(service), uint16_t(group),
+                                unhex(args.take("--data"), 4096), args.take("--authorization"),
+                                args.take_flag("--drop-response")};
+            auto path = args.take("--capture");
+            args.done();
+            std::unique_ptr<Recorder> rec;
+            if (!path.empty())
+                rec = std::make_unique<Recorder>(path, d, "network-lab");
+            auto result = run_network_lab(d, x, rec.get());
+            if (rec)
+                rec->finish();
+            std::cout << result.dump(2) << "\n";
+            return result.at("completed") == true ? 0 : 3;
+        }
         if (args.take_flag("--raw-only") || (cmd == "listen" && project.empty())) {
             auto j = d.document;
             j["flows"] = Json::array();
@@ -282,8 +329,27 @@ int main(int argc, char** argv) {
                         p.local_node = node;
                     }
                 }
+            std::optional<NetworkActivation> routing;
+            auto route_echo = args.take("--route-echo");
+            if (args.take_flag("--router")) {
+                if (!d.network || !reliable || !participant)
+                    throw std::invalid_argument("router requires participant ports, deployed "
+                                                "network and isolation reference");
+                routing.emplace();
+                if (!route_echo.empty()) {
+                    auto id = number(route_echo);
+                    if (!id || id > UINT16_MAX ||
+                        d.network->calls.at(id).request_schema !=
+                            d.network->calls.at(id).response_schema)
+                        throw std::invalid_argument("routed echo requires identical schemas");
+                    routing->handlers.emplace(id, [](std::span<const uint8_t> bytes) {
+                        return BusinessReply{0, Bytes(bytes.begin(), bytes.end())};
+                    });
+                }
+            } else if (!route_echo.empty())
+                throw std::invalid_argument("route-echo requires router mode");
             args.done();
-            return run_session_cli(d, std::move(ports), std::move(reliable));
+            return run_session_cli(d, std::move(ports), std::move(reliable), std::move(routing));
         }
         if (cmd == "publish-sample") {
             if (!args.take_flag("--participant") || project.empty())

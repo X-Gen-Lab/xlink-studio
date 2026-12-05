@@ -109,7 +109,9 @@ struct ReliableService {
     uint16_t max_block{};
     uint32_t window{}, initial_credit{}, idle_us{};
 };
+struct NetworkPlan;
 struct Deployment {
+    std::shared_ptr<const NetworkPlan> network;
     Json document;
     std::string revision;
     std::vector<Schema> schemas;
@@ -210,6 +212,8 @@ class Replay {
     const Deployment& deployment() const;
     std::optional<Frame> next();
     const CaptureInfo& info() const;
+    const std::string& source() const;
+    const std::string& session_identity() const;
 
   private:
     struct State;

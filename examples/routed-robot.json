@@ -1,0 +1,452 @@
+{
+  "format": 2,
+  "revision": "robot-network-v1",
+  "links": [
+    {
+      "id": 1,
+      "name": "control",
+      "generation": 11
+    },
+    {
+      "id": 2,
+      "name": "backbone",
+      "generation": 12
+    },
+    {
+      "id": 3,
+      "name": "edge",
+      "generation": 13
+    },
+    {
+      "id": 4,
+      "name": "motor",
+      "generation": 14
+    }
+  ],
+  "interfaces": [
+    {
+      "id": 1,
+      "link": 1
+    },
+    {
+      "id": 2,
+      "link": 2
+    },
+    {
+      "id": 3,
+      "link": 3
+    },
+    {
+      "id": 4,
+      "link": 4
+    }
+  ],
+  "devices": [
+    {
+      "name": "Host",
+      "uid": "Host",
+      "runtimes": [
+        {
+          "name": "D1-N1",
+          "interfaces": [
+            1
+          ],
+          "nodes": [
+            {
+              "domain": 1,
+              "id": 1,
+              "generation": 7,
+              "endpoints": [
+                10,
+                20
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Relay A",
+      "uid": "Relay A",
+      "runtimes": [
+        {
+          "name": "D1-N10",
+          "interfaces": [
+            1,
+            2
+          ],
+          "nodes": [
+            {
+              "domain": 1,
+              "id": 10,
+              "generation": 3,
+              "endpoints": [
+                50
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Relay B",
+      "uid": "Relay B",
+      "runtimes": [
+        {
+          "name": "D1-N11",
+          "interfaces": [
+            2,
+            3
+          ],
+          "nodes": [
+            {
+              "domain": 1,
+              "id": 11,
+              "generation": 4,
+              "endpoints": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Bridge",
+      "uid": "Bridge",
+      "runtimes": [
+        {
+          "name": "D1-N2",
+          "interfaces": [
+            3
+          ],
+          "nodes": [
+            {
+              "domain": 1,
+              "id": 2,
+              "generation": 9,
+              "endpoints": [
+                11,
+                21,
+                50
+              ]
+            }
+          ]
+        },
+        {
+          "name": "D2-N1",
+          "interfaces": [
+            4
+          ],
+          "nodes": [
+            {
+              "domain": 2,
+              "id": 1,
+              "generation": 12,
+              "endpoints": [
+                30
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Motor",
+      "uid": "Motor",
+      "runtimes": [
+        {
+          "name": "D2-N2",
+          "interfaces": [
+            4
+          ],
+          "nodes": [
+            {
+              "domain": 2,
+              "id": 2,
+              "generation": 13,
+              "endpoints": [
+                31
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "flows": [],
+  "bindings": [],
+  "schemas": [
+    {
+      "id": 1,
+      "version": 1,
+      "name": "velocity-i16-v1",
+      "size": 4,
+      "fields": [
+        {
+          "name": "linear_velocity",
+          "type": "i16",
+          "offset": 0,
+          "unit": "mm/s"
+        },
+        {
+          "name": "angular_velocity",
+          "type": "i16",
+          "offset": 2,
+          "unit": "mrad/s"
+        }
+      ]
+    }
+  ],
+  "network": {
+    "slots": 4,
+    "seen": 8,
+    "residence_us": 10000,
+    "channels": [
+      {
+        "id": 1,
+        "interface": 1,
+        "a": [
+          1,
+          1
+        ],
+        "b": [
+          1,
+          10
+        ],
+        "mode": "classic",
+        "can_ab": 134287361,
+        "can_ba": 134287362,
+        "mapping_generation": 6,
+        "max_record": 128,
+        "frame_us": 180,
+        "queue_us": 400,
+        "process_us": 150,
+        "requires": [
+          "trusted-link"
+        ],
+        "record_period_us": 20000,
+        "silence_us": 2000000
+      },
+      {
+        "id": 2,
+        "interface": 2,
+        "a": [
+          1,
+          10
+        ],
+        "b": [
+          1,
+          11
+        ],
+        "mode": "fd",
+        "can_ab": 134287361,
+        "can_ba": 134287362,
+        "mapping_generation": 7,
+        "max_record": 128,
+        "frame_us": 180,
+        "queue_us": 400,
+        "process_us": 150,
+        "requires": [
+          "trusted-link"
+        ],
+        "record_period_us": 20000,
+        "silence_us": 2000000
+      },
+      {
+        "id": 3,
+        "interface": 3,
+        "a": [
+          1,
+          11
+        ],
+        "b": [
+          1,
+          2
+        ],
+        "mode": "fd",
+        "can_ab": 134287361,
+        "can_ba": 134287362,
+        "mapping_generation": 8,
+        "max_record": 128,
+        "frame_us": 180,
+        "queue_us": 400,
+        "process_us": 150,
+        "requires": [
+          "trusted-link"
+        ],
+        "record_period_us": 20000,
+        "silence_us": 2000000
+      },
+      {
+        "id": 4,
+        "interface": 4,
+        "a": [
+          2,
+          1
+        ],
+        "b": [
+          2,
+          2
+        ],
+        "mode": "classic",
+        "can_ab": 134287361,
+        "can_ba": 134287362,
+        "mapping_generation": 9,
+        "max_record": 128,
+        "frame_us": 180,
+        "queue_us": 400,
+        "process_us": 150,
+        "requires": [
+          "trusted-link"
+        ],
+        "record_period_us": 20000,
+        "silence_us": 2000000
+      }
+    ],
+    "rpc": [
+      {
+        "id": 1,
+        "name": "ReadBridge",
+        "source": [
+          1,
+          1,
+          10
+        ],
+        "target": [
+          1,
+          2,
+          11
+        ],
+        "request_schema": [
+          1,
+          1
+        ],
+        "response_schema": [
+          1,
+          1
+        ],
+        "forward": [
+          1,
+          2,
+          3
+        ],
+        "feedback": [
+          3,
+          2,
+          1
+        ],
+        "hop_limit": 2,
+        "handler_us": 200,
+        "lease_us": 0,
+        "deadline_us": 160000
+      },
+      {
+        "id": 2,
+        "name": "ReadMotorProxy",
+        "source": [
+          1,
+          1,
+          20
+        ],
+        "target": [
+          1,
+          2,
+          21
+        ],
+        "request_schema": [
+          1,
+          1
+        ],
+        "response_schema": [
+          1,
+          1
+        ],
+        "forward": [
+          1,
+          2,
+          3
+        ],
+        "feedback": [
+          3,
+          2,
+          1
+        ],
+        "hop_limit": 2,
+        "handler_us": 200,
+        "lease_us": 0,
+        "deadline_us": 160000
+      },
+      {
+        "id": 3,
+        "name": "ReadMotor",
+        "source": [
+          2,
+          1,
+          30
+        ],
+        "target": [
+          2,
+          2,
+          31
+        ],
+        "request_schema": [
+          1,
+          1
+        ],
+        "response_schema": [
+          1,
+          1
+        ],
+        "forward": [
+          4
+        ],
+        "feedback": [
+          4
+        ],
+        "hop_limit": 0,
+        "handler_us": 200,
+        "lease_us": 0,
+        "deadline_us": 160000
+      }
+    ],
+    "groups": [
+      {
+        "id": 1,
+        "source": [
+          1,
+          1,
+          10
+        ],
+        "address": 1001,
+        "endpoint": 50,
+        "generation": 9,
+        "max_payload": 4,
+        "hop_limit": 2,
+        "tree": [
+          1,
+          2,
+          3
+        ],
+        "subscribers": [
+          [
+            1,
+            10
+          ],
+          [
+            1,
+            2
+          ]
+        ]
+      }
+    ],
+    "gateways": [
+      {
+        "upstream": 2,
+        "downstream": 3,
+        "rank": 1,
+        "reply_reserve_us": 20000,
+        "downstream_us": 80000,
+        "authorization": "lab-read-motor"
+      }
+    ]
+  }
+}

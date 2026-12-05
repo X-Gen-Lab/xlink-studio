@@ -1,3 +1,4 @@
+#include "live_network.hpp"
 #include "reliable_lane.hpp"
 #include <condition_variable>
 #include <deque>
@@ -75,6 +76,8 @@ class Runtime {
     std::map<InterfaceId, Binding> ports_; // owner only
     size_t outstanding_{};
     Transactions book_;
+    std::unique_ptr<LiveNetwork> network_;
+    Json final_network_;
     std::unique_ptr<StreamWorker> storage_;
     std::map<uint32_t, StreamSlot*> streams_;
     std::map<uint64_t, TransferSnapshot> final_streams_;
@@ -151,6 +154,8 @@ class Runtime {
                         ++received;
                         Frame raw = frame;
                         raw.id = event(raw);
+                        if (network_)
+                            network_->feed(raw);
                         for (auto& [key, lane] : services_)
                             if (config_.deployment.get().service(key).interface == id)
                                 lane->feed(raw);
@@ -183,6 +188,9 @@ class Runtime {
                 if (driver.descriptor() >= 0)
                     interests.push_back({driver.descriptor(), writable});
             }
+            if (network_)
+                if (auto time = network_->step())
+                    schedule(*time);
             auto now = steady_us();
             if (wake && *wake <= now)
                 continue;
@@ -207,6 +215,15 @@ class Runtime {
             s->shutdown();
             if (s->snapshot().transfer)
                 final_streams_[s->snapshot().transfer] = s->snapshot();
+        }
+        if (network_) {
+            try {
+                network_->close();
+                final_network_ = network_->snapshot();
+            } catch (const std::exception& e) {
+                fault(e.what());
+            }
+            network_.reset();
         }
         streams_.clear();
         services_.clear();
@@ -338,7 +355,25 @@ class Runtime {
                                             r.mapping);
                     }
                 }
-                if (installed.size() != activation.handlers.size() || services_.empty())
+                if (config_.routing) {
+                    auto send = [this](const Frame& raw, MonoTime deadline) {
+                        if (tickets_.serial == UINT64_MAX)
+                            return SubmitStatus::Failed;
+                        auto ticket = TxTicket{tickets_.generation, ++tickets_.serial};
+                        auto now = steady_us();
+                        auto result = ports_.at(raw.ingress.interface)
+                                          .resource->port->submit(raw, ticket, now, deadline);
+                        if (result.ticket != ticket)
+                            return SubmitStatus::Failed;
+                        event(FrameHandoff{ticket, raw.ingress.interface, raw.can, now,
+                                           result.status, false, true});
+                        return result.status;
+                    };
+                    network_ = std::make_unique<LiveNetwork>(config_, *config_.routing, send,
+                                                             identities_, claimed);
+                }
+                if (installed.size() != activation.handlers.size() ||
+                    (services_.empty() && !network_))
                     throw std::invalid_argument(
                         "no authorized reliable service for requested local role");
                 claim_generations(activation.generation_store, claimed);
@@ -381,6 +416,8 @@ class Runtime {
         : config_(std::move(cfg)), open_port_(std::move(open)), open_wait_(std::move(wait)),
           tickets_{id} {
         snapshot_.id = id;
+        if (config_.routing && !config_.transactions)
+            throw std::invalid_argument("router requires explicit isolation and storage");
         if (config_.ports.empty() || config_.ports.size() > 32 || !config_.command_capacity ||
             config_.command_capacity > 1024 || !config_.event_capacity ||
             config_.event_capacity > 65536)
@@ -404,6 +441,12 @@ class Runtime {
                     declared |= r.interface == p.ingress.interface &&
                                 (NodeIdentity::from(r.source) == *p.local_node ||
                                  NodeIdentity::from(r.target) == *p.local_node);
+                if (config_.routing && d.network) {
+                    auto it = d.network->stations.find({p.local_node->domain, p.local_node->node});
+                    declared |= it != d.network->stations.end() &&
+                                it->second.generation == p.local_node->generation &&
+                                it->second.interfaces.contains(p.ingress.interface);
+                }
                 if (!declared)
                     throw std::invalid_argument(
                         "local node identity absent from interface bindings");
@@ -495,6 +538,31 @@ class Runtime {
         wait_->notify();
         lock.unlock();
         return result.get();
+    }
+    Json networkSnapshot() {
+        return invoke(
+            [&] {
+                if (network_)
+                    return network_->snapshot();
+                if (!final_network_.is_null())
+                    return final_network_;
+                throw std::invalid_argument("local router inactive");
+            },
+            true);
+    }
+    Json publishGroup(uint16_t id, const Bytes& bytes) {
+        return invoke([&] {
+            if (!network_)
+                throw std::invalid_argument("local router inactive");
+            return network_->publishGroup(id, bytes);
+        });
+    }
+    Json submitRouted(uint16_t id, const Bytes& bytes) {
+        return invoke([&] {
+            if (!network_)
+                throw std::invalid_argument("local router inactive");
+            return network_->submit(id, bytes);
+        });
     }
     OperationId submit(uint32_t service, Bytes data, MonoTime deadline, std::string key) {
         if (data.size() > 4096 || key.size() > 128)
@@ -714,6 +782,15 @@ void SessionManager::cancelTransaction(SessionId s, OperationId id) {
 }
 void SessionManager::forgetTransaction(SessionId s, OperationId id) {
     impl_->get(s)->forget(id);
+}
+Json SessionManager::networkSnapshot(SessionId s) {
+    return impl_->get(s)->networkSnapshot();
+}
+Json SessionManager::publishGroup(SessionId s, uint16_t id, const Bytes& bytes) {
+    return impl_->get(s)->publishGroup(id, bytes);
+}
+Json SessionManager::submitRouted(SessionId s, uint16_t id, const Bytes& bytes) {
+    return impl_->get(s)->submitRouted(id, bytes);
 }
 Json SessionManager::transactionServices(SessionId s) {
     return impl_->get(s)->serviceStats();
