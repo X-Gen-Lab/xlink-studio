@@ -1,5 +1,7 @@
 #pragma once
+#ifndef Q_MOC_RUN
 #include "studio/host.hpp"
+#endif
 #include <QObject>
 namespace ui {
 struct EntityRef {
