@@ -23,6 +23,16 @@ ProjectEditor::ProjectEditor(QWidget* parent) : QWidget(parent) {
     bar->addWidget(del);
     outer->addLayout(bar);
     auto* tabs = new QTabWidget;
+    resources_ = new QTreeView;
+    resources_->setObjectName("draftResources");
+    objects_ = new QStandardItemModel(resources_);
+    resources_->setModel(objects_);
+    resources_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    resources_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(resources_, &QTreeView::customContextMenuRequested, this, [this](QPoint pos) {
+        editResource(resources_->indexAt(pos), resources_->viewport()->mapToGlobal(pos));
+    });
+    tabs->addTab(resources_, tr("Resources"));
     auto* table = new QTableView;
     fields_ = new QStandardItemModel(table);
     table->setObjectName("schemaFields");
@@ -126,6 +136,142 @@ ProjectEditor::ProjectEditor(QWidget* parent) : QWidget(parent) {
         refresh(schemas_->currentIndex());
     });
 }
+void ProjectEditor::rebuildResources() {
+    objects_->clear();
+    objects_->setHorizontalHeaderLabels({tr("Object"), tr("Draft path")});
+    if (!draft_.is_object())
+        return;
+    auto append = [&](auto&& self, QStandardItem* parent, const Json& data, QString path,
+                      int depth) -> void {
+        if (depth > 6)
+            return;
+        if (data.is_array()) {
+            for (size_t i = 0; i < data.size(); ++i)
+                self(self, parent, data[i], path + "/" + QString::number(i), depth + 1);
+            return;
+        }
+        QString name = path.section('/', -1);
+        if (data.is_object()) {
+            for (auto key : {"name", "uid", "id", "flow", "upstream"})
+                if (data.contains(key)) {
+                    auto& v = data.at(key);
+                    name = QString::fromStdString(v.is_string() ? v.template get<std::string>()
+                                                                : v.dump());
+                    break;
+                }
+        } else
+            name = QString::fromStdString(data.dump());
+        auto* obj = new QStandardItem(name);
+        obj->setData(path, Qt::UserRole);
+        parent->appendRow({obj, new QStandardItem(path)});
+        if (data.is_object())
+            for (auto key : {"runtimes", "nodes", "endpoints", "fields"}) {
+                if (!data.contains(key) || !data.at(key).is_array())
+                    continue;
+                auto nested = path + "/" + key;
+                auto* group = new QStandardItem(key);
+                group->setData(nested, Qt::UserRole);
+                obj->appendRow({group, new QStandardItem(nested)});
+                self(self, group, data.at(key), nested, depth + 1);
+            }
+    };
+    auto group = [&](QString path, const Json& value) {
+        auto* item = new QStandardItem(path.section('/', -1));
+        item->setData(path, Qt::UserRole);
+        objects_->appendRow({item, new QStandardItem(path)});
+        append(append, item, value, path, 0);
+    };
+    for (auto& [key, value] : draft_.items()) {
+        if (value.is_array())
+            group("/" + QString::fromStdString(key), value);
+        if (key == "network" && value.is_object())
+            for (auto& [k, v] : value.items())
+                if (v.is_array())
+                    group("/network/" + QString::fromStdString(k), v);
+    }
+    resources_->expandToDepth(0);
+    resources_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+}
+void ProjectEditor::editResource(const QModelIndex& index, const QPoint& pos) {
+    if (!index.isValid() || !draft_.is_object())
+        return;
+    auto path = index.siblingAtColumn(0).data(Qt::UserRole).toString();
+    auto pointer = Json::json_pointer(path.toStdString());
+    if (!draft_.contains(pointer))
+        return;
+    auto& object = draft_.at(pointer);
+    QMenu menu;
+    auto* create = menu.addAction(tr("Create object…"));
+    create->setEnabled(object.is_array());
+    auto* edit = menu.addAction(tr("Edit definition…"));
+    edit->setEnabled(!object.is_array());
+    auto* copy = menu.addAction(tr("Duplicate…"));
+    copy->setEnabled(!object.is_array());
+    auto* rename = menu.addAction(tr("Rename…"));
+    rename->setEnabled(object.contains("name"));
+    auto* impact = menu.addAction(tr("Check removal impact"));
+    impact->setEnabled(!object.is_array());
+    auto* remove = menu.addAction(tr("Remove…"));
+    remove->setEnabled(!object.is_array());
+    auto* chosen = menu.exec(pos);
+    if (!chosen)
+        return;
+    try {
+        Json candidate = draft_;
+        auto& value = candidate.at(pointer);
+        bool ok = false;
+        if (chosen == create || chosen == edit || chosen == copy) {
+            auto input = QInputDialog::getMultiLineText(
+                this, tr("Object definition"), path,
+                chosen == create ? "{}" : QString::fromStdString(value.dump(2)), &ok);
+            if (!ok)
+                return;
+            auto next = Json::parse(input.toStdString());
+            if (chosen == create)
+                value.push_back(std::move(next));
+            else if (chosen == edit)
+                value = std::move(next);
+            else
+                candidate.at(pointer.parent_pointer()).push_back(std::move(next));
+        } else if (chosen == rename) {
+            auto name = QInputDialog::getText(
+                this, tr("Rename"), path, QLineEdit::Normal,
+                QString::fromStdString(value.at("name").get<std::string>()), &ok);
+            if (!ok || name.trimmed().isEmpty())
+                return;
+            value["name"] = name.toStdString();
+        } else {
+            auto row = std::stoull(pointer.back());
+            candidate.at(pointer.parent_pointer()).erase(size_t(row));
+            try {
+                auto checked = Deployment::parse(candidate);
+                Engine verify(checked);
+            } catch (const std::exception& e) {
+                QMessageBox::information(this, tr("Removal blocked"),
+                                         path + "\n" + QString::fromUtf8(e.what()));
+                return;
+            }
+            if (chosen == impact) {
+                QMessageBox::information(
+                    this, tr("Removal impact"),
+                    tr("Host validation passed after removing %1 from a draft copy.").arg(path));
+                return;
+            }
+            if (QMessageBox::question(this, tr("Remove object"),
+                                      tr("Remove %1 from the draft?").arg(path),
+                                      QMessageBox::Yes | QMessageBox::Cancel,
+                                      QMessageBox::Cancel) != QMessageBox::Yes)
+                return;
+        }
+        auto checked = Deployment::parse(candidate);
+        Engine verify(checked);
+        draft_ = std::move(candidate);
+        writeSource();
+        refresh(schemas_->currentIndex());
+    } catch (const std::exception& e) {
+        QMessageBox::information(this, tr("Draft validation"), QString::fromUtf8(e.what()));
+    }
+}
 void ProjectEditor::load(const Deployment& d) {
     base_ = draft_ = d.document;
     writeSource();
@@ -143,6 +289,7 @@ void ProjectEditor::refresh(int preferred) {
     changes_->clear();
     fields_->setHorizontalHeaderLabels(
         {tr("Field"), tr("Type"), tr("Offset"), tr("Unit"), tr("Scale")});
+    rebuildResources();
     if (!draft_.is_object())
         return;
     try {

@@ -24,7 +24,7 @@ class Runner {
         return outcome_;
     }
     std::atomic_uint steps{}, speed{1};
-    std::atomic_uint64_t omitted{}, seen{};
+    std::atomic_uint64_t omitted{}, seen{}, rx{}, local{}, driver_loss{}, protocol_gaps{};
     ~Runner() {
         stop();
     }
@@ -43,6 +43,7 @@ class Runner {
         outcome_.clear();
         omitted = 0;
         seen = 0;
+        rx = local = driver_loss = protocol_gaps = 0;
         paused = false;
         steps = 0;
     }
@@ -72,6 +73,16 @@ class Runner {
                         if (o.raw.us < threshold)
                             return;
                         ++seen;
+                        if (o.raw.flags & Gap)
+                            driver_loss += o.raw.lost;
+                        else if (!(o.raw.flags & Tick)) {
+                            if (o.raw.flags & (LocalTx | LocalEcho))
+                                ++local;
+                            else
+                                ++rx;
+                        }
+                        if (o.state == "gap" && !(o.raw.flags & Gap))
+                            ++protocol_gaps;
                         std::lock_guard lock(mutex_);
                         if (pending_.size() >= 2048) {
                             pending_.pop_front();

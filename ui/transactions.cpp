@@ -8,7 +8,8 @@ namespace {
 QString display(const Json& v) {
     return QString::fromStdString(v.is_string() ? v.get<std::string>() : v.dump());
 }
-const QStringList headers{"操作", "服务", "本地状态", "远端结果", "交付证据", "协议尝试"};
+const QStringList headers{"操作",    QObject::tr("Service"), "本地状态", "远端结果", "交付证据",
+                          "协议尝试"};
 } // namespace
 int TransactionTableModel::rowCount(const QModelIndex& p) const {
     return p.isValid() ? 0 : int(rows_.size());
@@ -105,17 +106,17 @@ TransactionWorkspace::TransactionWorkspace(const Deployment& deployment,
     box->addLayout(form);
     services_ = new QComboBox;
     services_->setObjectName("service");
-    form->addRow("业务服务", services_);
+    form->addRow(QObject::tr("Service contract"), services_);
     identity_ = new QLabel;
-    form->addRow("端点与接口", identity_);
+    form->addRow(QObject::tr("Endpoints and interface"), identity_);
     port_ = new QLineEdit;
     port_->setObjectName("port");
     port_->setPlaceholderText("vcan0 或 qtcan://virtualcan/can1?fd=1");
-    form->addRow("CAN 接口", port_);
+    form->addRow(QObject::tr("CAN interface"), port_);
     reference_ = new QLineEdit;
     reference_->setObjectName("reference");
     reference_->setPlaceholderText("旧队列已排空、双方已确认映射的部署记录");
-    form->addRow("隔离依据", reference_);
+    form->addRow(QObject::tr("Isolation evidence"), reference_);
     toggle_ = new QPushButton;
     toggle_->setObjectName("connect");
     form->addRow(toggle_);
@@ -130,19 +131,19 @@ TransactionWorkspace::TransactionWorkspace(const Deployment& deployment,
     form->addRow(tr("Encoded request"), preview_);
     key_ = new QLineEdit;
     key_->setMaxLength(128);
-    form->addRow("业务操作键（可选）", key_);
+    form->addRow(QObject::tr("Optional operation key"), key_);
     timeout_ = new QSpinBox;
     timeout_->setObjectName("timeout");
     timeout_->setRange(1, 3600000);
     timeout_->setValue(2000);
     timeout_->setSuffix(" ms");
-    form->addRow("本地等待期限", timeout_);
+    form->addRow(QObject::tr("Local deadline"), timeout_);
     auto* buttons = new QHBoxLayout;
     box->addLayout(buttons);
-    submit_ = new QPushButton("发起事务");
+    submit_ = new QPushButton(QObject::tr("Submit transaction"));
     submit_->setObjectName("submit");
-    cancel_ = new QPushButton("取消本地等待");
-    forget_ = new QPushButton("移除已结算记录");
+    cancel_ = new QPushButton(QObject::tr("Cancel local wait"));
+    forget_ = new QPushButton(QObject::tr("Remove settled operation"));
     for (auto* b : {submit_, cancel_, forget_})
         buttons->addWidget(b);
     table_ = new QTableView;
@@ -340,7 +341,8 @@ void TransactionWorkspace::controls() {
     services_->setEnabled(services_->count() > 0);
     port_->setEnabled(!active);
     reference_->setEnabled(!active);
-    toggle_->setText(active ? "关闭参与会话" : "打开事务参与会话");
+    toggle_->setText(active ? QObject::tr("Close participant session")
+                            : QObject::tr("Open transaction session"));
     toggle_->setEnabled(services_->count() > 0);
     auto valid = preview();
     submit_->setEnabled(active && valid);

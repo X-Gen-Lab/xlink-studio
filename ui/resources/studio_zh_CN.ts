@@ -1,0 +1,806 @@
+<?xml version='1.0' encoding='utf-8'?>
+<TS version="2.1" language="zh_CN" sourcelanguage="en">
+  <context>
+    <name>Studio</name>
+    <message>
+      <source>About XLink Studio</source>
+      <translation>关于 XLink Studio</translation>
+    </message>
+    <message>
+      <source>Activity log</source>
+      <translation>活动日志</translation>
+    </message>
+    <message>
+      <source>Add field</source>
+      <translation>新增字段</translation>
+    </message>
+    <message>
+      <source>Address / device</source>
+      <translation>地址或设备</translation>
+    </message>
+    <message>
+      <source>Annotate selected time…</source>
+      <translation>标注选中时间…</translation>
+    </message>
+    <message>
+      <source>Annotation</source>
+      <translation>标注</translation>
+    </message>
+    <message>
+      <source>Authorized SAMPLE flow</source>
+      <translation>授权的 SAMPLE 流</translation>
+    </message>
+    <message>
+      <source>Authorized raw CAN ID</source>
+      <translation>授权原始 CAN ID</translation>
+    </message>
+    <message>
+      <source>Baud rate</source>
+      <translation>波特率</translation>
+    </message>
+    <message>
+      <source>Binding</source>
+      <translation>绑定</translation>
+    </message>
+    <message>
+      <source>Byte layout</source>
+      <translation>字节布局</translation>
+    </message>
+    <message>
+      <source>CAN interface</source>
+      <translation>CAN 接口</translation>
+    </message>
+    <message>
+      <source>Cancel local wait</source>
+      <translation>取消本地等待</translation>
+    </message>
+    <message>
+      <source>Close participant session</source>
+      <translation>关闭参与会话</translation>
+    </message>
+    <message>
+      <source>Command</source>
+      <translation>命令</translation>
+    </message>
+    <message>
+      <source>Command palette</source>
+      <translation>命令面板</translation>
+    </message>
+    <message>
+      <source>Commands</source>
+      <translation>命令</translation>
+    </message>
+    <message>
+      <source>Connection manager</source>
+      <translation>连接管理器</translation>
+    </message>
+    <message>
+      <source>Connection manager…</source>
+      <translation>连接管理…</translation>
+    </message>
+    <message>
+      <source>Connections…</source>
+      <translation>连接管理…</translation>
+    </message>
+    <message>
+      <source>Count</source>
+      <translation>数量</translation>
+    </message>
+    <message>
+      <source>Cross-domain proxy</source>
+      <translation>跨域代理</translation>
+    </message>
+    <message>
+      <source>Dark theme</source>
+      <translation>深色主题</translation>
+    </message>
+    <message>
+      <source>Deadline and capacity</source>
+      <translation>期限与容量</translation>
+    </message>
+    <message>
+      <source>Declared</source>
+      <translation>部署声明</translation>
+    </message>
+    <message>
+      <source>Declared generation %1</source>
+      <translation>声明代次 %1</translation>
+    </message>
+    <message>
+      <source>Declared object</source>
+      <translation>部署对象</translation>
+    </message>
+    <message>
+      <source>Declared path</source>
+      <translation>部署路径</translation>
+    </message>
+    <message>
+      <source>Declared service</source>
+      <translation>部署服务</translation>
+    </message>
+    <message>
+      <source>Declared topology</source>
+      <translation>部署声明</translation>
+    </message>
+    <message>
+      <source>Decode in isolated session</source>
+      <translation>在独立会话中解析</translation>
+    </message>
+    <message>
+      <source>Decode state</source>
+      <translation>解析状态</translation>
+    </message>
+    <message>
+      <source>Deployment &amp; schema</source>
+      <translation>部署与 Schema</translation>
+    </message>
+    <message>
+      <source>Deployment and schema</source>
+      <translation>部署与 Schema</translation>
+    </message>
+    <message>
+      <source>Deployment diff</source>
+      <translation>部署差异</translation>
+    </message>
+    <message>
+      <source>Deployment interface</source>
+      <translation>部署接口</translation>
+    </message>
+    <message>
+      <source>Deployment loaded</source>
+      <translation>已载入部署</translation>
+    </message>
+    <message>
+      <source>Deterministic simulation</source>
+      <translation>确定性仿真</translation>
+    </message>
+    <message>
+      <source>Device signals</source>
+      <translation>设备信号</translation>
+    </message>
+    <message>
+      <source>Devices</source>
+      <translation>设备观测</translation>
+    </message>
+    <message>
+      <source>Driver accepted</source>
+      <translation>驱动已接纳</translation>
+    </message>
+    <message>
+      <source>Driver busy</source>
+      <translation>驱动繁忙</translation>
+    </message>
+    <message>
+      <source>Dropped</source>
+      <translation>丢弃</translation>
+    </message>
+    <message>
+      <source>Durable checkpoint</source>
+      <translation>持久化检查点</translation>
+    </message>
+    <message>
+      <source>Encoded request</source>
+      <translation>编码预览</translation>
+    </message>
+    <message>
+      <source>Endpoints and interface</source>
+      <translation>端点与接口</translation>
+    </message>
+    <message>
+      <source>Explorer</source>
+      <translation>资源管理器</translation>
+    </message>
+    <message>
+      <source>Export CSV…</source>
+      <translation>导出 CSV…</translation>
+    </message>
+    <message>
+      <source>Extended CAN ID</source>
+      <translation>扩展 CAN ID</translation>
+    </message>
+    <message>
+      <source>Fault</source>
+      <translation>故障</translation>
+    </message>
+    <message>
+      <source>Feedback path</source>
+      <translation>反馈路径</translation>
+    </message>
+    <message>
+      <source>Field</source>
+      <translation>字段</translation>
+    </message>
+    <message>
+      <source>Field name</source>
+      <translation>字段名称</translation>
+    </message>
+    <message>
+      <source>Fields</source>
+      <translation>字段</translation>
+    </message>
+    <message>
+      <source>File</source>
+      <translation>文件</translation>
+    </message>
+    <message>
+      <source>Find in document</source>
+      <translation>在文档中查找</translation>
+    </message>
+    <message>
+      <source>Find in project</source>
+      <translation>在工程中查找</translation>
+    </message>
+    <message>
+      <source>Find object or document</source>
+      <translation>查找工程对象或文档</translation>
+    </message>
+    <message>
+      <source>Find raw record…</source>
+      <translation>查找原始记录…</translation>
+    </message>
+    <message>
+      <source>First sequence</source>
+      <translation>初始序号</translation>
+    </message>
+    <message>
+      <source>Flow timing budget…</source>
+      <translation>Flow 实时预算…</translation>
+    </message>
+    <message>
+      <source>Forward path</source>
+      <translation>请求路径</translation>
+    </message>
+    <message>
+      <source>Frame console</source>
+      <translation>通信控制台</translation>
+    </message>
+    <message>
+      <source>Frame not accepted</source>
+      <translation>驱动拒绝帧</translation>
+    </message>
+    <message>
+      <source>Freeze display</source>
+      <translation>冻结显示</translation>
+    </message>
+    <message>
+      <source>Freeze or resume scope</source>
+      <translation>冻结或继续示波器</translation>
+    </message>
+    <message>
+      <source>Generate SDK 3 deployment…</source>
+      <translation>生成 SDK 3 部署…</translation>
+    </message>
+    <message>
+      <source>Generation %1</source>
+      <translation>代次 %1</translation>
+    </message>
+    <message>
+      <source>Help</source>
+      <translation>帮助</translation>
+    </message>
+    <message>
+      <source>ID</source>
+      <translation>编号</translation>
+    </message>
+    <message>
+      <source>Identity source</source>
+      <translation>身份依据</translation>
+    </message>
+    <message>
+      <source>Input units</source>
+      <translation>输入单位</translation>
+    </message>
+    <message>
+      <source>Inspect</source>
+      <translation>检查</translation>
+    </message>
+    <message>
+      <source>Inspector</source>
+      <translation>属性与证据</translation>
+    </message>
+    <message>
+      <source>Interface</source>
+      <translation>接口</translation>
+    </message>
+    <message>
+      <source>Interface / medium</source>
+      <translation>接口 / 介质</translation>
+    </message>
+    <message>
+      <source>Isolation evidence</source>
+      <translation>隔离依据</translation>
+    </message>
+    <message>
+      <source>Kind</source>
+      <translation>类型</translation>
+    </message>
+    <message>
+      <source>Lab</source>
+      <translation>实验室</translation>
+    </message>
+    <message>
+      <source>Language</source>
+      <translation>语言</translation>
+    </message>
+    <message>
+      <source>Language changes take effect on restart.</source>
+      <translation>语言设置将在重启后生效。</translation>
+    </message>
+    <message>
+      <source>Latest value</source>
+      <translation>最新值</translation>
+    </message>
+    <message>
+      <source>Layouts</source>
+      <translation>布局</translation>
+    </message>
+    <message>
+      <source>Link</source>
+      <translation>链路</translation>
+    </message>
+    <message>
+      <source>Local deadline</source>
+      <translation>本地等待期限</translation>
+    </message>
+    <message>
+      <source>Local identity</source>
+      <translation>本地身份</translation>
+    </message>
+    <message>
+      <source>Local runtime</source>
+      <translation>本地运行时</translation>
+    </message>
+    <message>
+      <source>Local state</source>
+      <translation>本地状态</translation>
+    </message>
+    <message>
+      <source>Locally queued</source>
+      <translation>本地已排队</translation>
+    </message>
+    <message>
+      <source>Maximum visible records</source>
+      <translation>可见记录上限</translation>
+    </message>
+    <message>
+      <source>Mode</source>
+      <translation>模式</translation>
+    </message>
+    <message>
+      <source>Monitor</source>
+      <translation>监测</translation>
+    </message>
+    <message>
+      <source>Network</source>
+      <translation>网络</translation>
+    </message>
+    <message>
+      <source>Network and flows</source>
+      <translation>网络与 Flow</translation>
+    </message>
+    <message>
+      <source>Network diagnosis</source>
+      <translation>网络诊断</translation>
+    </message>
+    <message>
+      <source>New field</source>
+      <translation>新建字段</translation>
+    </message>
+    <message>
+      <source>New result directory</source>
+      <translation>新的结果目录</translation>
+    </message>
+    <message>
+      <source>New session window</source>
+      <translation>独立会话窗口</translation>
+    </message>
+    <message>
+      <source>Next 200 events</source>
+      <translation>下 200 条事件</translation>
+    </message>
+    <message>
+      <source>Next document</source>
+      <translation>下一个文档</translation>
+    </message>
+    <message>
+      <source>Note</source>
+      <translation>说明</translation>
+    </message>
+    <message>
+      <source>Object transfers</source>
+      <translation>Streams · 对象传输</translation>
+    </message>
+    <message>
+      <source>Observed</source>
+      <translation>观测</translation>
+    </message>
+    <message>
+      <source>Offline</source>
+      <translation>离线</translation>
+    </message>
+    <message>
+      <source>Offline analysis</source>
+      <translation>离线分析</translation>
+    </message>
+    <message>
+      <source>Offline replay</source>
+      <translation>离线回放</translation>
+    </message>
+    <message>
+      <source>Offset</source>
+      <translation>偏移量</translation>
+    </message>
+    <message>
+      <source>Online debugging</source>
+      <translation>在线调试</translation>
+    </message>
+    <message>
+      <source>Open deployment</source>
+      <translation>打开部署清单</translation>
+    </message>
+    <message>
+      <source>Open participant session</source>
+      <translation>打开参与会话</translation>
+    </message>
+    <message>
+      <source>Open project</source>
+      <translation>打开工程</translation>
+    </message>
+    <message>
+      <source>Open recording</source>
+      <translation>打开记录</translation>
+    </message>
+    <message>
+      <source>Open session directory…</source>
+      <translation>打开会话目录…</translation>
+    </message>
+    <message>
+      <source>Open transaction session</source>
+      <translation>打开事务参与会话</translation>
+    </message>
+    <message>
+      <source>Operate</source>
+      <translation>操作</translation>
+    </message>
+    <message>
+      <source>Operation history</source>
+      <translation>操作历史</translation>
+    </message>
+    <message>
+      <source>Operations</source>
+      <translation>操作历史</translation>
+    </message>
+    <message>
+      <source>Optional operation key</source>
+      <translation>业务操作键（可选）</translation>
+    </message>
+    <message>
+      <source>Origin</source>
+      <translation>证据来源</translation>
+    </message>
+    <message>
+      <source>Overview</source>
+      <translation>概况</translation>
+    </message>
+    <message>
+      <source>Pause / resume</source>
+      <translation>暂停 / 继续</translation>
+    </message>
+    <message>
+      <source>Payload (HEX)</source>
+      <translation>数据 · HEX</translation>
+    </message>
+    <message>
+      <source>Peer confirmed</source>
+      <translation>对端已确认</translation>
+    </message>
+    <message>
+      <source>Period (µs)</source>
+      <translation>周期（µs）</translation>
+    </message>
+    <message>
+      <source>Physical value</source>
+      <translation>物理量</translation>
+    </message>
+    <message>
+      <source>Pin signal</source>
+      <translation>固定曲线</translation>
+    </message>
+    <message>
+      <source>Port</source>
+      <translation>端口</translation>
+    </message>
+    <message>
+      <source>Project</source>
+      <translation>工程</translation>
+    </message>
+    <message>
+      <source>Project design</source>
+      <translation>工程设计</translation>
+    </message>
+    <message>
+      <source>Protocol analyzer</source>
+      <translation>协议分析</translation>
+    </message>
+    <message>
+      <source>Provider</source>
+      <translation>接入驱动</translation>
+    </message>
+    <message>
+      <source>Publish SAMPLE</source>
+      <translation>发布 SAMPLE</translation>
+    </message>
+    <message>
+      <source>Publish…</source>
+      <translation>发布…</translation>
+    </message>
+    <message>
+      <source>Random seed</source>
+      <translation>随机种子</translation>
+    </message>
+    <message>
+      <source>Raw evidence</source>
+      <translation>原始证据</translation>
+    </message>
+    <message>
+      <source>Raw integer</source>
+      <translation>原始整数</translation>
+    </message>
+    <message>
+      <source>Read historical events</source>
+      <translation>读取历史事件</translation>
+    </message>
+    <message>
+      <source>Ready</source>
+      <translation>就绪</translation>
+    </message>
+    <message>
+      <source>Rebuild and seek</source>
+      <translation>重建状态并定位</translation>
+    </message>
+    <message>
+      <source>Receive time · µs</source>
+      <translation>接收时间 · µs</translation>
+    </message>
+    <message>
+      <source>Received</source>
+      <translation>接收</translation>
+    </message>
+    <message>
+      <source>Record number</source>
+      <translation>记录号</translation>
+    </message>
+    <message>
+      <source>Record to…</source>
+      <translation>记录到…</translation>
+    </message>
+    <message>
+      <source>Recorded event</source>
+      <translation>历史事件</translation>
+    </message>
+    <message>
+      <source>Records &amp; replay</source>
+      <translation>记录与回放</translation>
+    </message>
+    <message>
+      <source>Refresh operations</source>
+      <translation>刷新操作记录</translation>
+    </message>
+    <message>
+      <source>Remote result</source>
+      <translation>远端结果</translation>
+    </message>
+    <message>
+      <source>Remove field</source>
+      <translation>移除字段</translation>
+    </message>
+    <message>
+      <source>Remove pinned signals</source>
+      <translation>移除固定曲线</translation>
+    </message>
+    <message>
+      <source>Remove settled operation</source>
+      <translation>移除已结算记录</translation>
+    </message>
+    <message>
+      <source>Round trip %1 µs · deadline %2 µs · handler %3 µs</source>
+      <translation>往返上界 %1 µs   ·   期限 %2 µs   ·   处理 %3 µs</translation>
+    </message>
+    <message>
+      <source>Run simulation</source>
+      <translation>运行仿真</translation>
+    </message>
+    <message>
+      <source>Run test plan…</source>
+      <translation>运行测试计划…</translation>
+    </message>
+    <message>
+      <source>Running</source>
+      <translation>运行中</translation>
+    </message>
+    <message>
+      <source>SAMPLE publisher</source>
+      <translation>SAMPLE 发布</translation>
+    </message>
+    <message>
+      <source>Sample count</source>
+      <translation>样本数</translation>
+    </message>
+    <message>
+      <source>Save layout</source>
+      <translation>保存布局</translation>
+    </message>
+    <message>
+      <source>Scale</source>
+      <translation>比例</translation>
+    </message>
+    <message>
+      <source>Schema / flow field</source>
+      <translation>Flow / 字段</translation>
+    </message>
+    <message>
+      <source>Scope</source>
+      <translation>示波器</translation>
+    </message>
+    <message>
+      <source>Search record</source>
+      <translation>记录</translation>
+    </message>
+    <message>
+      <source>Send frame</source>
+      <translation>发送帧</translation>
+    </message>
+    <message>
+      <source>Send on authorized connection…</source>
+      <translation>使用已授权连接发送…</translation>
+    </message>
+    <message>
+      <source>Service</source>
+      <translation>服务</translation>
+    </message>
+    <message>
+      <source>Service contract</source>
+      <translation>业务服务</translation>
+    </message>
+    <message>
+      <source>Session</source>
+      <translation>会话</translation>
+    </message>
+    <message>
+      <source>Sessions</source>
+      <translation>会话</translation>
+    </message>
+    <message>
+      <source>Settings</source>
+      <translation>设置</translation>
+    </message>
+    <message>
+      <source>Signals and scope</source>
+      <translation>实时示波器</translation>
+    </message>
+    <message>
+      <source>Simulation</source>
+      <translation>仿真</translation>
+    </message>
+    <message>
+      <source>Simulator</source>
+      <translation>仿真</translation>
+    </message>
+    <message>
+      <source>Single step</source>
+      <translation>单步</translation>
+    </message>
+    <message>
+      <source>Source</source>
+      <translation>源数据</translation>
+    </message>
+    <message>
+      <source>Source generation</source>
+      <translation>源代次</translation>
+    </message>
+    <message>
+      <source>Source read</source>
+      <translation>本地已读取</translation>
+    </message>
+    <message>
+      <source>Source → destination</source>
+      <translation>源节点 → 目的节点</translation>
+    </message>
+    <message>
+      <source>Split horizontally</source>
+      <translation>左右分屏</translation>
+    </message>
+    <message>
+      <source>Split vertically</source>
+      <translation>上下分屏</translation>
+    </message>
+    <message>
+      <source>State</source>
+      <translation>状态</translation>
+    </message>
+    <message>
+      <source>Stop</source>
+      <translation>停止</translation>
+    </message>
+    <message>
+      <source>Stop requested</source>
+      <translation>正在停止</translation>
+    </message>
+    <message>
+      <source>Submit transaction</source>
+      <translation>发起事务</translation>
+    </message>
+    <message>
+      <source>Time (µs)</source>
+      <translation>时间（µs）</translation>
+    </message>
+    <message>
+      <source>Toggle activity log</source>
+      <translation>显示或隐藏活动日志</translation>
+    </message>
+    <message>
+      <source>Toggle explorer</source>
+      <translation>显示或隐藏资源管理器</translation>
+    </message>
+    <message>
+      <source>Tools</source>
+      <translation>工具</translation>
+    </message>
+    <message>
+      <source>Topology &amp; paths</source>
+      <translation>拓扑与路径</translation>
+    </message>
+    <message>
+      <source>Traffic</source>
+      <translation>报文</translation>
+    </message>
+    <message>
+      <source>Traffic cache</source>
+      <translation>报文缓存</translation>
+    </message>
+    <message>
+      <source>Traffic cache capacity…</source>
+      <translation>报文缓存容量…</translation>
+    </message>
+    <message>
+      <source>Transactions</source>
+      <translation>Transactions · 事务</translation>
+    </message>
+    <message>
+      <source>Trigger…</source>
+      <translation>触发条件…</translation>
+    </message>
+    <message>
+      <source>Type</source>
+      <translation>类型</translation>
+    </message>
+    <message>
+      <source>Unit</source>
+      <translation>单位</translation>
+    </message>
+    <message>
+      <source>Unknown</source>
+      <translation>未知</translation>
+    </message>
+    <message>
+      <source>User note</source>
+      <translation>人工标注</translation>
+    </message>
+    <message>
+      <source>Value</source>
+      <translation>值</translation>
+    </message>
+    <message>
+      <source>View</source>
+      <translation>视图</translation>
+    </message>
+    <message>
+      <source>Virtual test plan</source>
+      <translation>虚拟测试计划</translation>
+    </message>
+    <message>
+      <source>Workspaces</source>
+      <translation>工作区</translation>
+    </message>
+  </context>
+</TS>

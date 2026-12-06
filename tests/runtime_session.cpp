@@ -139,6 +139,17 @@ void event_capacity(const Deployment& d) {
                 manager.inspect(right).event_drops == 12 &&
                 manager.takeEvents(right, 10).size() == 1,
             "slow consumer blocked protocol or hid event loss");
+#ifdef TEST_BLOCKED_GUI
+    auto batch = sample(70001, 2, 8);
+    batch.period_us = 400000;
+    auto pending = manager.publish(left, 10, batch);
+    std::this_thread::sleep_for(5s);
+    require(pending.wait_for(0s) == std::future_status::ready, "owner stalled during 5s GUI block");
+    auto progress = pending.get();
+    require(!progress.error && progress.locally_released == 8 &&
+                manager.inspect(right).received == 117,
+            "blocked GUI changed transport completion");
+#endif
 }
 struct Probe {
     bool destroy{}, close{}, stop{}, owner_consistent{true};

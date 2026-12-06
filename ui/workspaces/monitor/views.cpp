@@ -2,13 +2,69 @@
 #include "default.hpp"
 namespace ui {
 void MainWindow::buildTraffic() {
-    auto ins = page("traffic", tr("协议分析"));
+    auto overview = page("overview", tr("Communication overview"));
+    auto* metrics = new QTreeWidget;
+    metrics->setHeaderLabels({tr("Metric"), tr("Value"), tr("Evidence")});
+    QStringList labels{
+        tr("RX records / s"), tr("Local TX or echo / s"),    tr("Driver loss"), tr("Protocol gaps"),
+        tr("UI queue drops"), tr("Display cache evictions"), tr("Recorder"),    tr("Bus load")};
+    QStringList origins{tr("Input provider"),     tr("Input provider"),
+                        tr("Driver gap records"), tr("Protocol observations"),
+                        tr("Display subscriber"), tr("Traffic cache"),
+                        tr("Recording session"),  tr("No measured utilization")};
+    for (int i = 0; i < labels.size(); ++i)
+        new QTreeWidgetItem(metrics, {labels[i], tr("Unknown"), origins[i]});
+    metrics->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    overview->addWidget(metrics);
+    auto* timer = new QTimer(metrics);
+    connect(timer, &QTimer::timeout, this,
+            [this, metrics, last = QString(), rx = uint64_t{}, tx = uint64_t{},
+             stamp = std::chrono::steady_clock::now()]() mutable {
+                auto now = std::chrono::steady_clock::now();
+                auto seconds = std::chrono::duration<double>(now - stamp).count();
+                auto r = runner_->rx.load(), t = runner_->local.load();
+                auto value = [&](int i, QString v) { metrics->topLevelItem(i)->setText(1, v); };
+                bool comparable = last == context_.session() && !last.isEmpty() && seconds > 0 &&
+                                  r >= rx && t >= tx;
+                value(0, comparable ? QString::number((r - rx) / seconds, 'f', 1) : tr("Unknown"));
+                value(1, comparable ? QString::number((t - tx) / seconds, 'f', 1) : tr("Unknown"));
+                value(2, QString::number(runner_->driver_loss.load()));
+                value(3, QString::number(runner_->protocol_gaps.load()));
+                value(4, QString::number(runner_->omitted.load()));
+                value(5, QString::number(traffic_.evictions));
+                value(6, source_ == "replay"       ? tr("Replay")
+                         : viewed_archive_.empty() ? tr("Off")
+                         : runner_->failed         ? tr("Faulted")
+                         : runner_->running        ? tr("Recording")
+                                                   : tr("Stopped"));
+                last = context_.session();
+                rx = r;
+                tx = t;
+                stamp = now;
+            });
+    timer->start(1000);
+    auto ins = page("traffic", tr("Protocol analyzer"));
     auto split = new QSplitter(Qt::Vertical);
     table_ = new QTableView;
     auto filter = new QLineEdit;
     filter->setObjectName("documentSearch");
     filter->setPlaceholderText(tr("domain == 1 && node == 20"));
-    ins->addWidget(filter);
+    auto* queryBar = new QHBoxLayout;
+    queryBar->addWidget(filter, 1);
+    auto* useNode = new QPushButton(tr("Filter selected node"));
+    useNode->setEnabled(false);
+    queryBar->addWidget(useNode);
+    ins->addLayout(queryBar);
+    connect(&context_, &WorkspaceContext::selectionChanged, this, [this, useNode] {
+        useNode->setEnabled(context_.selection() && context_.selection()->node.has_value());
+    });
+    connect(useNode, &QPushButton::clicked, this, [this, filter] {
+        if (auto& ref = context_.selection(); ref && ref->node) {
+            auto n = *ref->node;
+            filter->setText(
+                QString("identity == \"%1/%2/%3\"").arg(n.domain).arg(n.node).arg(n.generation));
+        }
+    });
     auto* proxy = filter_ = new TrafficFilter(traffic_, table_);
     proxy->setSourceModel(&traffic_);
     table_->setModel(proxy);
@@ -49,7 +105,7 @@ void MainWindow::buildTraffic() {
     table_->horizontalHeader()->setStretchLastSection(true);
     split->addWidget(table_);
     auto bottom = new QSplitter;
-    fields_ = tree({"字段", "值"});
+    fields_ = tree({QObject::tr("Field"), QObject::tr("Value")});
     fields_->setRootIsDecorated(true);
     bottom->addWidget(fields_);
     bytes_ = new QTextBrowser;
@@ -68,9 +124,9 @@ void MainWindow::buildTraffic() {
 }
 
 void MainWindow::buildScope() {
-    auto sc = page("scope", tr("实时示波器"));
+    auto sc = page("scope", tr("Signals and scope"));
     signal_ = new QComboBox;
-    freeze_ = new QCheckBox("冻结显示");
+    freeze_ = new QCheckBox(QObject::tr("Freeze display"));
     auto controls = new QHBoxLayout;
     controls->addWidget(signal_, 1);
     controls->addWidget(freeze_);
@@ -113,7 +169,7 @@ void MainWindow::buildScope() {
         if (csv.status() != QTextStream::Ok || !out.commit())
             throw std::runtime_error("Cannot save CSV");
     }));
-    controls->addWidget(button("固定曲线", [&] {
+    controls->addWidget(button(QObject::tr("Pin signal"), [&] {
         if (signal_->currentIndex() < 0 || pinned_.size() >= 31)
             return;
         auto* chart = new Scope;
@@ -123,7 +179,7 @@ void MainWindow::buildScope() {
         charts_->addWidget(chart, int(n / 2), int(n % 2));
         pinned_.push_back(chart);
     }));
-    controls->addWidget(button("移除固定曲线", [&] { clear_charts(); }));
+    controls->addWidget(button(QObject::tr("Remove pinned signals"), [&] { clear_charts(); }));
     sc->addLayout(controls);
     auto scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
@@ -133,8 +189,9 @@ void MainWindow::buildScope() {
 }
 
 void MainWindow::buildDevices() {
-    auto dev = page("devices", tr("设备观测"));
-    device_ = tree({"Flow / 字段", "最新值", "源代次", "接收时间 · µs"});
+    auto dev = page("devices", tr("Devices"));
+    device_ = tree({QObject::tr("Schema / flow field"), QObject::tr("Latest value"),
+                    QObject::tr("Source generation"), QObject::tr("Receive time · µs")});
     device_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     dev->addWidget(device_);
 }

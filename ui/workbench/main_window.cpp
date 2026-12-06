@@ -14,7 +14,7 @@ void MainWindow::bind_chart(Scope* chart) {
     auto selected = signal_->currentData().toList();
     if (selected.size() == 3)
         chart->select(selected[0].toUInt(), selected[1].toUInt(),
-                      selected[2].toString().toStdString());
+                      selected[2].toString().toStdString(), &signal_store_);
     else
         chart->select(0, 0, {});
 }
@@ -41,6 +41,7 @@ QVBoxLayout* MainWindow::page(QString id, QString title) {
 }
 void MainWindow::projection(const Deployment& d) {
     context_.bind(qs(content_digest(d.document)), qs(current_input_));
+    signal_store_.clear();
     viewed_ = d;
     filter_->project(&viewed_);
     workbench_.project(d);
@@ -125,7 +126,7 @@ void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64
     projection(d);
     source_ = source;
     connection_->setText(qs(source + "  /  " + d.link_label()));
-    status_->setText("运行中");
+    status_->setText(QObject::tr("Running"));
     auto dest = source == "replay" ? Path{} : sessions_->pendingCapture();
     viewed_archive_ = source == "replay" ? replay_ : dest;
     requested_.reset();
@@ -274,12 +275,14 @@ void MainWindow::drain() {
     std::string note;
     runner_->drain(batch, note);
     if (last_omitted_ != runner_->omitted) {
+        signal_store_.gap();
         scope_->gap();
         for (auto* chart : pinned_)
             chart->gap();
         last_omitted_ = runner_->omitted;
     }
     for (auto& o : batch) {
+        signal_store_.append(o);
         if (o.raw.flags & Gap)
             driver_gaps_ += o.raw.lost;
         if (o.state == "gap" && !(o.raw.flags & Gap))
@@ -476,8 +479,8 @@ void MainWindow::openProject(const Path& file) {
     fields_->clear();
     bytes_->clear();
     projection(d);
-    connection_->setText("离线");
-    status_->setText("已载入部署");
+    connection_->setText(QObject::tr("Offline"));
+    status_->setText(QObject::tr("Deployment loaded"));
 }
 bool MainWindow::saveNetworkImage(const Path& file, QString dest) {
     openProject(file);
@@ -485,6 +488,41 @@ bool MainWindow::saveNetworkImage(const Path& file, QString dest) {
     workbench_.open("network");
     QApplication::processEvents();
     return grab().save(dest);
+}
+bool MainWindow::measureInteraction(const Path& file, QString output) {
+    openProject(file);
+    count_->setValue(4000);
+    start_sim();
+    QStringList docs{"network", "traffic", "scope", "schema", "replay", "lab", "operations"};
+    std::vector<double> elapsed;
+    elapsed.reserve(140);
+    for (int i = 0; i < 147; ++i) {
+        QElapsedTimer sample;
+        sample.start();
+        workbench_.open(docs[i % docs.size()]);
+        QApplication::processEvents();
+        centralWidget()->repaint();
+        if (i >= 7)
+            elapsed.push_back(sample.nsecsElapsed() / 1e6);
+    }
+    std::sort(elapsed.begin(), elapsed.end());
+    auto p95 = elapsed[(95 * elapsed.size() + 99) / 100 - 1];
+    Json report = {
+        {"origin", "software_measurement"},
+        {"scenario", "visible document activation and central repaint during virtual input"},
+        {"platform", QGuiApplication::platformName().toStdString()},
+        {"samples", elapsed.size()},
+        {"p50_ms", elapsed[elapsed.size() / 2]},
+        {"p95_ms", p95},
+        {"max_ms", elapsed.back()},
+        {"observed_input", runner_->seen.load()},
+        {"ui_drops", runner_->omitted.load()},
+        {"reference_target_ms", 100},
+        {"p95_within_target", p95 <= 100}};
+    runner_->requestStop();
+    QSaveFile out(output);
+    auto bytes = QByteArray::fromStdString(report.dump(2));
+    return out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit();
 }
 void MainWindow::buildToolbar() {
     auto bar = addToolBar(tr("Session"));
@@ -495,20 +533,21 @@ void MainWindow::buildToolbar() {
         bar->addAction(a);
         workbench_.fileMenu()->addAction(a);
     };
-    action("打开工程", [&] {
-        auto s = QFileDialog::getOpenFileName(this, "打开部署清单", {}, "JSON (*.json)");
+    action(QObject::tr("Open project"), [&] {
+        auto s =
+            QFileDialog::getOpenFileName(this, QObject::tr("Open deployment"), {}, "JSON (*.json)");
         if (s.isEmpty())
             return;
         openProject(path(s));
     });
-    action("独立会话窗口", [&] {
+    action(QObject::tr("New session window"), [&] {
         auto* w = new MainWindow;
         w->setAttribute(Qt::WA_DeleteOnClose);
         w->show();
     });
     action(tr("Connections…"), [this] { connectionDialog(); });
     action(tr("Simulator"), [this] { start_sim(); });
-    action("记录到…", [&] {
+    action(QObject::tr("Record to…"), [&] {
         auto dest =
             QFileDialog::getSaveFileName(this, "下一次连接的采集目录", {}, "XLink 会话 (*.xcap)");
         if (dest.isEmpty())
@@ -520,15 +559,15 @@ void MainWindow::buildToolbar() {
         sessions_->armCapture(capture);
         status_->setText("下一次实时或虚拟连接将记录到 " + dest);
     });
-    action("打开记录", [&] { open_replay(); });
-    action("停止", [&] {
+    action(QObject::tr("Open recording"), [&] { open_replay(); });
+    action(QObject::tr("Stop"), [&] {
         runner_->requestStop();
         releaseRaw();
         setInputMode(true);
         status_->setText(tr("Stop requested"));
     });
-    status_ = new QLabel("就绪");
-    connection_ = new QLabel("离线");
+    status_ = new QLabel(QObject::tr("Ready"));
+    connection_ = new QLabel(QObject::tr("Offline"));
     counters_ = new QLabel;
     statusBar()->addWidget(connection_);
     statusBar()->addWidget(status_, 1);
@@ -539,6 +578,15 @@ int runWorkbench(QApplication& app) {
     MainWindow window;
     auto args = app.arguments();
     window.show();
+    if (args.size() == 4 && args[1] == "--interaction-profile") {
+        try {
+            return window.measureInteraction(QFileInfo(args[2]).filesystemFilePath(), args[3]) ? 0
+                                                                                               : 1;
+        } catch (const std::exception& e) {
+            qWarning("%s", e.what());
+            return 2;
+        }
+    }
     if (args.size() == 4 && args[1] == "--network-image") {
         try {
             return window.saveNetworkImage(QFileInfo(args[2]).filesystemFilePath(), args[3]) ? 0

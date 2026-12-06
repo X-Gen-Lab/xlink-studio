@@ -1,4 +1,5 @@
 #pragma once
+#include "studio/analysis/signals.hpp"
 #include "studio/host.hpp"
 #include <QAbstractTableModel>
 #include <QMouseEvent>
@@ -104,11 +105,7 @@ class Traffic : public QAbstractTableModel {
     }
 };
 class Scope : public QWidget {
-    struct Point {
-        uint64_t us;
-        double y;
-        bool gap{};
-    };
+    using Point = studio::SignalSample;
     std::deque<Point> points_, frozen_;
     bool frozen{}, discontinuity{}, triggered_{};
     uint64_t end_us_{}, frozen_end_{}, cursor_{};
@@ -155,16 +152,30 @@ class Scope : public QWidget {
         for (auto& p : visiblePoints())
             out << p.us << ',' << QString::number(p.y, 'g', 16) << ',' << int(p.gap) << '\n';
     }
-    void select(InterfaceId interface, uint32_t flow, std::string name) {
+    void select(InterfaceId interface, uint32_t flow, std::string name,
+                const studio::SignalStore* store = nullptr) {
         interface_ = interface;
         flow_ = flow;
         name_ = std::move(name);
         clear();
+        if (store) {
+            studio::SignalKey key{interface_, flow_, name_};
+            auto history = store->recent(key, 10000000, 20000);
+            points_.assign(history.begin(), history.end());
+            unit_ = store->unit(key);
+            if (!points_.empty())
+                end_us_ = points_.back().us;
+            if (frozen) {
+                frozen_ = points_;
+                frozen_end_ = end_us_;
+            }
+        }
     }
     void append(const Observation& o) {
         end_us_ = std::max(end_us_, o.raw.us);
         if ((o.raw.flags & Gap) || o.state == "gap") {
-            discontinuity = true;
+            if (!o.raw.ingress.interface || o.raw.ingress.interface == interface_)
+                discontinuity = true;
             return;
         }
         auto interface = o.raw.ingress.interface ? o.raw.ingress.interface : 1;

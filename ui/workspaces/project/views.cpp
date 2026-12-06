@@ -2,7 +2,7 @@
 #include "default.hpp"
 namespace ui {
 void MainWindow::buildProject() {
-    auto sch = page("schema", tr("部署与 Schema"));
+    auto sch = page("schema", tr("Deployment and schema"));
     editor_ = new ProjectEditor;
     schema_ = editor_->source();
     editor_->load(project_);

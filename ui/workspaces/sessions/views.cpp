@@ -3,17 +3,17 @@
 #include <fstream>
 namespace ui {
 void MainWindow::buildSessions() {
-    auto rep = page("replay", tr("离线回放"));
-    rep->addWidget(button("打开会话目录…", [&] { open_replay(); }));
+    auto rep = page("replay", tr("Offline replay"));
+    rep->addWidget(button(QObject::tr("Open session directory…"), [&] { open_replay(); }));
     rate_ = new QComboBox;
     rate_->addItems({"1×", "2×", "4×", "8×"});
     connect(rate_, &QComboBox::currentIndexChanged, this, [&](int i) { runner_->speed = 1u << i; });
     rep->addWidget(rate_);
-    rep->addWidget(button("暂停 / 继续", [&] {
+    rep->addWidget(button(QObject::tr("Pause / resume"), [&] {
         if (source_ == "replay")
             runner_->paused = !runner_->paused.load();
     }));
-    rep->addWidget(button("单步", [&] {
+    rep->addWidget(button(QObject::tr("Single step"), [&] {
         if (source_ == "replay") {
             runner_->paused = true;
             ++runner_->steps;
@@ -23,7 +23,7 @@ void MainWindow::buildSessions() {
     seek_->setRange(0, INT_MAX);
     seek_->setSuffix(" ms");
     rep->addWidget(seek_);
-    rep->addWidget(button("重建状态并定位", [&] {
+    rep->addWidget(button(QObject::tr("Rebuild and seek"), [&] {
         if (!replay_.empty()) {
             Replay r(replay_);
             launch("replay", r.deployment(), {}, uint64_t(seek_->value()) * 1000);

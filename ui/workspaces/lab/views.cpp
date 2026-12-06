@@ -3,7 +3,7 @@
 #include "studio/services/lab.hpp"
 namespace ui {
 void MainWindow::buildLab() {
-    auto lab = page("lab", tr("确定性仿真"));
+    auto lab = page("lab", tr("Deterministic simulation"));
     auto labform = new QFormLayout;
     count_ = new QSpinBox;
     count_->setRange(1, 10000000);
@@ -13,12 +13,12 @@ void MainWindow::buildLab() {
     seed_->setValue(1);
     fault_ = new QComboBox;
     fault_->addItems({"none", "duplicate", "drop-last", "delay", "corrupt"});
-    labform->addRow("样本数", count_);
-    labform->addRow("随机种子", seed_);
-    labform->addRow("故障", fault_);
+    labform->addRow(QObject::tr("Sample count"), count_);
+    labform->addRow(QObject::tr("Random seed"), seed_);
+    labform->addRow(QObject::tr("Fault"), fault_);
     lab->addLayout(labform);
-    lab->addWidget(button("运行仿真", [&] { start_sim(); }));
-    lab->addWidget(button("Flow 实时预算…", [&] {
+    lab->addWidget(button(QObject::tr("Run simulation"), [&] { start_sim(); }));
+    lab->addWidget(button(QObject::tr("Flow timing budget…"), [&] {
         QDialog dialog(this);
         dialog.setWindowTitle("Flow 准入预算");
         dialog.resize(640, 560);

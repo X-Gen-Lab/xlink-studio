@@ -2,13 +2,13 @@
 #include "default.hpp"
 namespace ui {
 void MainWindow::buildConsole() {
-    auto console = page("console", tr("通信控制台"));
+    auto console = page("console", tr("Frame console"));
     auto form = new QFormLayout;
     can_ = new QLineEdit("0x08000123");
     data_ = new QLineEdit("0403020185ff2d00");
     fd_ = new QCheckBox("CAN FD");
-    form->addRow("扩展 CAN ID", can_);
-    form->addRow("数据 · HEX", data_);
+    form->addRow(QObject::tr("Extended CAN ID"), can_);
+    form->addRow(QObject::tr("Payload (HEX)"), data_);
     form->addRow(fd_);
     console->addLayout(form);
     auto makeframe = [this] {
@@ -25,7 +25,7 @@ void MainWindow::buildConsole() {
         std::copy(b.begin(), b.end(), f.data.begin());
         return f;
     };
-    console->addWidget(button("在独立会话中解析", [=, this] {
+    console->addWidget(button(QObject::tr("Decode in isolated session"), [=, this] {
         Engine e(project_);
         console_output_->setPlainText(qs(e.ingest(makeframe()).json().dump(2)));
     }));
@@ -56,7 +56,7 @@ void MainWindow::buildConsole() {
 
 void MainWindow::buildServices() {
     transactions_ = new TransactionWorkspace(project_, sessions_);
-    page("transactions", tr("Transactions · 事务"))->addWidget(transactions_);
+    page("transactions", tr("Transactions"))->addWidget(transactions_);
     auto* publisher = page("publisher", tr("SAMPLE publisher"));
     auto* form = new QFormLayout;
     publisher->addLayout(form);
@@ -137,7 +137,7 @@ void MainWindow::buildServices() {
         }
     }));
     streams_ = new StreamWorkspace(project_, sessions_);
-    page("streams", tr("Streams · 对象传输"))->addWidget(streams_);
+    page("streams", tr("Object transfers"))->addWidget(streams_);
 }
 
 } // namespace ui

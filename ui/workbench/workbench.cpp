@@ -10,6 +10,7 @@ struct Entry {
 };
 constexpr Entry entries[] = {{"schema", "Deployment & schema", "Project"},
                              {"network", "Topology & paths", "Network"},
+                             {"overview", "Overview", "Monitor"},
                              {"traffic", "Traffic", "Monitor"},
                              {"scope", "Scope", "Monitor"},
                              {"devices", "Device signals", "Monitor"},
@@ -167,6 +168,13 @@ Workbench::Workbench(QMainWindow& w, WorkspaceContext& context)
         settings_.setValue("appearance/dark", dark);
         applyTheme(dark);
     });
+    auto* languages = tools->addMenu(label("Language"));
+    for (auto pair : {std::pair{QStringLiteral("English"), QStringLiteral("en")},
+                      std::pair{QStringLiteral("简体中文"), QStringLiteral("zh_CN")}})
+        add(languages, pair.first, {}, [this, code = pair.second] {
+            settings_.setValue("appearance/language", code);
+            notify(label("Language changes take effect on restart."));
+        });
     theme->setCheckable(true);
     theme->setChecked(settings_.value("appearance/dark", true).toBool());
     QObject::connect(settings, &QAction::triggered, &w, [this, tools] {

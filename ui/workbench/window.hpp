@@ -35,6 +35,7 @@ class MainWindow final : public QMainWindow {
 
     uint64_t last_omitted_{}, driver_gaps_{}, protocol_gaps_{};
     Traffic traffic_;
+    SignalStore signal_store_;
     Deployment viewed_ = project_;
     TrafficFilter* filter_{};
     Path viewed_archive_;
@@ -114,6 +115,7 @@ class MainWindow final : public QMainWindow {
     MainWindow();
     void openProject(const Path&);
     bool saveNetworkImage(const Path&, QString);
+    bool measureInteraction(const Path&, QString);
     bool multi_interface_self_test(const Path& project);
     bool self_test();
 };

@@ -2,10 +2,11 @@
 #include "default.hpp"
 namespace ui {
 void MainWindow::buildNetwork() {
-    auto net = page("network", tr("网络与 Flow"));
-    network_ = tree({"链路", "Flow", "绑定", "源节点 → 目的节点", "Schema"});
+    auto net = page("network", tr("Network and flows"));
+    network_ = tree({QObject::tr("Link"), "Flow", QObject::tr("Binding"),
+                     QObject::tr("Source → destination"), "Schema"});
     auto topology = new QSplitter(Qt::Vertical);
-    topology_ = tree({"部署对象", "身份依据"});
+    topology_ = tree({QObject::tr("Declared object"), QObject::tr("Identity source")});
     topology_->setRootIsDecorated(true);
     topology_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     topology->addWidget(topology_);

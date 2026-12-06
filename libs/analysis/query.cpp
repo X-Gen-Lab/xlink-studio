@@ -86,7 +86,7 @@ TrafficQuery::TrafficQuery(std::string_view expression) {
         else if (field.starts_with("signal.") && field.size() > 7) {
             if (!v.is_number() || !std::isfinite(v.get<double>()))
                 fail();
-        } else if (field == "status" || field == "direction") {
+        } else if (field == "status" || field == "direction" || field == "identity") {
             if (!v.is_string())
                 fail();
         } else if (!numeric && !name)
@@ -109,6 +109,26 @@ bool TrafficQuery::matches(const Observation& o, const Deployment& d) const {
     for (const auto& t : terms_) {
         Json v;
         const auto& f = t.field;
+        if (f == "identity") {
+            bool known = false, matched = false;
+            for (auto prefix : {"source", "destination"}) {
+                auto node = std::string(prefix) + "_node",
+                     generation = std::string(prefix) + "_generation";
+                if (!o.detail.contains("domain") || !o.detail.contains(node) ||
+                    !o.detail.contains(generation))
+                    continue;
+                auto& g = o.detail.at(generation);
+                if (!g.is_number_integer())
+                    continue;
+                known = true;
+                auto key =
+                    o.detail.at("domain").dump() + "/" + o.detail.at(node).dump() + "/" + g.dump();
+                matched |= key == t.value;
+            }
+            if (!known || (t.op == "==" ? !matched : matched))
+                return false;
+            continue;
+        }
         if (f == "interface") {
             if (t.value.is_string()) {
                 if (!o.raw.ingress.interface)

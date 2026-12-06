@@ -16,7 +16,7 @@ QList<QStandardItem*> cells(const QStringList& text) {
 NetworkInspector::NetworkInspector(QWidget* parent) : QWidget(parent) {
     auto layout = new QVBoxLayout(this);
     auto bar = new QHBoxLayout;
-    bar->addWidget(new QLabel(tr("部署路径")));
+    bar->addWidget(new QLabel(tr("Declared path")));
     service_ = new QComboBox;
     service_->setObjectName("networkService");
     bar->addWidget(service_);
@@ -67,20 +67,22 @@ void NetworkInspector::select() {
     summary_->clear();
     if (!plan_)
         return;
-    model_->setHorizontalHeaderLabels({tr("部署声明"), tr("接口 / 介质"), tr("期限与容量")});
+    model_->setHorizontalHeaderLabels(
+        {tr("Declared topology"), tr("Interface / medium"), tr("Deadline and capacity")});
     std::set<uint16_t> selected;
     if (service_->currentIndex() >= 0) {
         auto id = service_->currentData().toUInt();
         auto report = plan_->path(id);
-        summary_->setText(tr("往返上界 %1 µs   ·   期限 %2 µs   ·   处理 %3 µs")
+        summary_->setText(tr("Round trip %1 µs · deadline %2 µs · handler %3 µs")
                               .arg(report.at("total_us").get<uint64_t>())
                               .arg(report.at("deadline_us").get<uint32_t>())
                               .arg(report.at("handler_us").get<uint32_t>()));
         for (auto direction : {"forward", "feedback"}) {
             auto& path = report.at(direction);
-            auto row = cells({QString(direction) == "forward" ? tr("请求路径") : tr("反馈路径"),
-                              {},
-                              QString("%1 µs").arg(path.at("bound_us").get<uint64_t>())});
+            auto row =
+                cells({QString(direction) == "forward" ? tr("Forward path") : tr("Feedback path"),
+                       {},
+                       QString("%1 µs").arg(path.at("bound_us").get<uint64_t>())});
             model_->appendRow(row);
             for (auto& hop : path.at("hops")) {
                 auto ch = hop.at("channel").get<uint16_t>();
@@ -101,12 +103,13 @@ void NetworkInspector::select() {
     for (auto& rule : plan_->proxies) {
         auto& a = plan_->calls.at(rule.upstream);
         auto& b = plan_->calls.at(rule.downstream);
-        model_->appendRow(cells({tr("跨域代理"), QString::fromStdString(a.name + " → " + b.name),
-                                 tr("回程预留 %1 µs").arg(rule.reply_reserve_us)}));
+        model_->appendRow(
+            cells({tr("Cross-domain proxy"), QString::fromStdString(a.name + " → " + b.name),
+                   tr("回程预留 %1 µs").arg(rule.reply_reserve_us)}));
     }
     for (auto& [id, g] : plan_->groups) {
         auto row = cells({tr("组播 %1").arg(g.address), tr("%1 条通道").arg(g.tree.size()),
-                          tr("代次 %1").arg(g.generation)});
+                          tr("Generation %1").arg(g.generation)});
         model_->appendRow(row);
         for (auto s : g.subscribers)
             row.front()->appendRow(cells({name(s), tr("本地订阅"), QString::number(g.endpoint)}));
@@ -168,7 +171,7 @@ void NetworkInspector::select() {
         label->setAcceptedMouseButtons(Qt::NoButton);
         label->setPos(
             pos - QPointF(label->boundingRect().width() / 2, label->boundingRect().height() / 2));
-        box->setToolTip(tr("声明代次 %1").arg(s.generation));
+        box->setToolTip(tr("Declared generation %1").arg(s.generation));
     }
     scene_->setSceneRect(scene_->itemsBoundingRect().adjusted(-12, -12, 12, 12));
     fit();

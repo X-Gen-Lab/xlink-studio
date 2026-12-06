@@ -1,4 +1,5 @@
 #include "studio/analysis/query.hpp"
+#include "studio/analysis/signals.hpp"
 #include <iostream>
 using namespace studio;
 int main() {
@@ -14,6 +15,26 @@ int main() {
                     {"source_node", 20},
                     {"destination_node", 10},
                     {"fields", Json::array({{{"name", "speed"}, {"value", 1001}}})}};
+        o.detail["source_generation"] = 7;
+        o.detail["destination_generation"] = 8;
+        if (!TrafficQuery("identity == \"1/20/7\"").matches(o, d) ||
+            TrafficQuery("identity == \"1/20/8\"").matches(o, d))
+            return 14;
+        SignalStore signals(3);
+        o.detail["flow"] = 70;
+        auto interface = o.raw.ingress.interface;
+        SignalKey signal{interface, 70, "speed"};
+        for (unsigned i = 0; i < 4; ++i) {
+            o.raw.us = i;
+            if (i == 3)
+                signals.gap(interface);
+            signals.append(o);
+        }
+        auto samples = signals.recent(signal, 10000, 100);
+        if (samples.size() != 3 || samples.front().us != 1 || !samples.back().gap)
+            return 12;
+        if (!signals.recent({uint16_t(interface + 1), 70, "speed"}, 10000, 100).empty())
+            return 13;
         if (!TrafficQuery("domain == 1 && node == 20 && signal.speed > 1000 && direction == RX")
                  .matches(o, d) ||
             TrafficQuery("node != 10").matches(o, d) ||

@@ -4,6 +4,10 @@
 namespace ui {
 class ProjectEditor final : public QWidget {
     QComboBox* schemas_;
+    QTreeView* resources_;
+    QStandardItemModel* objects_;
+    void rebuildResources();
+    void editResource(const QModelIndex&, const QPoint&);
     QStandardItemModel* fields_;
     QPlainTextEdit *source_, *layout_, *changes_;
     QLabel* status_;
