@@ -15,7 +15,7 @@ namespace ui {
 using namespace studio;
 class MainWindow final : public QMainWindow {
     Deployment project_ = Deployment::example();
-    bool explicit_project_{}, closing_{};
+    bool explicit_project_{}, closing_{}, writable_context_{true};
     TransactionWorkspace* transactions_{};
     StreamWorkspace* streams_{};
     NetworkInspector* network_inspector_{};

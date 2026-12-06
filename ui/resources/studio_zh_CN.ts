@@ -160,7 +160,7 @@
     </message>
     <message>
       <source>Devices</source>
-      <translation>设备观测</translation>
+      <translation>设备</translation>
     </message>
     <message>
       <source>Driver accepted</source>
@@ -989,6 +989,82 @@
     <message>
       <source>No recorded event journal in this capture</source>
       <translation>归档中没有历史事件</translation>
+    </message>
+    <message>
+      <source>devices</source>
+      <translation>设备</translation>
+    </message>
+    <message>
+      <source>interfaces</source>
+      <translation>接口</translation>
+    </message>
+    <message>
+      <source>links</source>
+      <translation>链路</translation>
+    </message>
+    <message>
+      <source>schemas</source>
+      <translation>数据类型</translation>
+    </message>
+    <message>
+      <source>flows</source>
+      <translation>通信流</translation>
+    </message>
+    <message>
+      <source>services</source>
+      <translation>服务</translation>
+    </message>
+    <message>
+      <source>bindings</source>
+      <translation>通道绑定</translation>
+    </message>
+    <message>
+      <source>network</source>
+      <translation>网络</translation>
+    </message>
+    <message>
+      <source>channels</source>
+      <translation>通道</translation>
+    </message>
+    <message>
+      <source>gateways</source>
+      <translation>网关</translation>
+    </message>
+    <message>
+      <source>groups</source>
+      <translation>组播组</translation>
+    </message>
+    <message>
+      <source>rpc</source>
+      <translation>RPC</translation>
+    </message>
+    <message>
+      <source>This provider supports read-only input.</source>
+      <translation>此提供程序仅支持只读输入。</translation>
+    </message>
+    <message>
+      <source>No SAMPLE binding on this interface.</source>
+      <translation>此接口没有 SAMPLE 绑定。</translation>
+    </message>
+    <message>
+      <source>Requires a scoped Participant connection.</source>
+      <translation>需要已获对应范围授权的参与会话。</translation>
+    </message>
+    <message>
+      <source>The selected session is read-only.</source>
+      <translation>所选会话为只读。</translation>
+    </message>
+    <message>
+      <source>A publication is already in progress.</source>
+      <translation>当前已有发布任务。</translation>
+    </message>
+    <message>
+      <source>Local session grant. The Host checks each submission.</source>
+      <translation>本地会话已授权。Host 会逐次检查提交。</translation>
+    </message>
+    <message>
+      <source>RX %1 · Driver gaps %2 · Protocol gaps %3 · UI queue %4 · Cache evictions %5</source>
+      <translation>接收 %1 · 驱动缺口 %2 · 协议缺口 %3 · 界面队列丢弃 %4 · 缓存淘汰 %5</translation>
     </message>
   </context>
 </TS>

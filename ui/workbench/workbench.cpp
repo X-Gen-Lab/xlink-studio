@@ -362,6 +362,9 @@ void Workbench::save() {
 }
 bool Workbench::exercise() {
     for (auto* a : areas_->actions()) {
+        auto pixels = a->icon().pixmap(QSize(22, 22)).toImage();
+        if (pixels.isNull() || pixels.pixelColor(0, 0).alpha() != 0)
+            return false;
         a->trigger();
         auto* e = entry(docs_->current());
         if (!e || a->data().toString() != e->area)

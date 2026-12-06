@@ -10,6 +10,13 @@ class WorkspaceIcon final : public QIconEngine {
     QIconEngine* clone() const override {
         return new WorkspaceIcon(kind_);
     }
+    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
+        QPixmap result(size);
+        result.fill(Qt::transparent);
+        QPainter painter(&result);
+        paint(&painter, result.rect(), mode, state);
+        return result;
+    }
     void paint(QPainter* p, const QRect& bounds, QIcon::Mode mode, QIcon::State state) override {
         p->save();
         auto side = std::min(bounds.width(), bounds.height());

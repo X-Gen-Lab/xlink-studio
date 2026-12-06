@@ -119,7 +119,7 @@ void MainWindow::buildServices() {
                                         .arg(summary.locally_released)
                                         .arg(qs(summary.error.value_or(""))));
         });
-        publish_->setEnabled(raw_session_ && sample_flow_);
+        setInputMode(writable_context_);
     });
     timer->start(100);
     auto* operations = page("operations", tr("Operation history"));

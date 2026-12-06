@@ -1,4 +1,5 @@
 #include "connection.hpp"
+#include "capabilities.hpp"
 #include <QtWidgets>
 #include <set>
 namespace ui {
@@ -60,14 +61,23 @@ std::optional<ConnectionChoice> chooseConnection(QWidget* parent, const Deployme
     form.addRow(&info);
     auto modes = [&] {
         auto p = provider.currentText();
-        bool can = p == "socketcan" || p == "qtcan";
+        auto index = provider.currentIndex();
+        if (index < 0)
+            return;
+        const auto& caps = providers().at(size_t(index));
+        auto available = [&](SendCapability kind) {
+            return CapabilityRegistry::configure(kind, caps, d, iface.currentData().toUInt())
+                       .availability == Availability::Configurable;
+        };
         mode.clear();
         mode.addItem(p == "virtual" ? "Simulator" : p == "replay" ? "Replay" : "Observer");
-        if (can)
-            mode.addItems({"Participant", "Participant · SAMPLE"});
+        if (available(SendCapability::Raw))
+            mode.addItem("Participant");
+        if (available(SendCapability::Sample))
+            mode.addItem("Participant · SAMPLE");
         form.setRowVisible(&baud, p == "uart");
         form.setRowVisible(&port, p == "udp" || p == "tcp");
-        form.setRowVisible(&fd, can);
+        form.setRowVisible(&fd, caps.can_fd && caps.raw_send);
         form.setRowVisible(&address, p != "virtual" && p != "replay");
         address.setText(p == "qtcan"       ? "virtualcan/can0"
                         : p == "socketcan" ? "can0"
@@ -93,7 +103,19 @@ std::optional<ConnectionChoice> chooseConnection(QWidget* parent, const Deployme
         role();
     });
     QObject::connect(&mode, &QComboBox::currentIndexChanged, &dialog, role);
-    QObject::connect(&iface, &QComboBox::currentIndexChanged, &dialog, nodes);
+    QObject::connect(&iface, &QComboBox::currentIndexChanged, &dialog, [&] {
+        nodes();
+        auto selected = mode.currentText();
+        auto selectedAddress = address.text();
+        auto selectedFd = fd.isChecked();
+        modes();
+        address.setText(selectedAddress);
+        fd.setChecked(selectedFd);
+        int match = mode.findText(selected);
+        if (match >= 0)
+            mode.setCurrentIndex(match);
+        role();
+    });
     nodes();
     modes();
     role();

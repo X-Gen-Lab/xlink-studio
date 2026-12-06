@@ -1,3 +1,4 @@
+#include "../ui/application/capabilities.hpp"
 #include "../ui/application/sessions.hpp"
 #include <iostream>
 #include <random>
@@ -29,6 +30,25 @@ int main(int argc, char** argv) {
     try {
         ui::SessionController inputs;
         auto observed = Deployment::example();
+        using ui::Availability;
+        using ui::CapabilityRegistry;
+        using ui::SendCapability;
+        auto readOnly = CapabilityRegistry::active(SendCapability::Sample, false, 1, 20, false);
+        auto wrongGrant = CapabilityRegistry::active(SendCapability::Raw, true, 1, 20, false);
+        auto busy = CapabilityRegistry::active(SendCapability::Sample, true, 1, 20, true);
+        require(readOnly.availability == Availability::Unavailable &&
+                    wrongGrant.availability == Availability::Unavailable &&
+                    busy.availability == Availability::Unavailable,
+                "context or grant bypass");
+        require(
+            CapabilityRegistry::active(SendCapability::Sample, true, 1, 20, false).availability ==
+                Availability::Authorized,
+            "scoped publication grant");
+        for (const auto& p : providers())
+            if (!p.raw_send)
+                require(CapabilityRegistry::configure(SendCapability::Raw, p, observed, 1)
+                                .availability == Availability::Unavailable,
+                        "read-only provider");
         Simulation sim;
         sim.count = 100000;
         auto oneInput = inputs.startInput(observed, "virtual", {}, {}, sim, 0, {});

@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include "../application/capabilities.hpp"
 #include "../application/connection.hpp"
 #include "window.hpp"
 namespace ui {
@@ -420,10 +421,17 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     QMainWindow::closeEvent(event);
 }
 void MainWindow::setInputMode(bool writable) {
+    writable_context_ = writable;
     transactions_->setEnabled(writable);
     streams_->setEnabled(writable);
-    raw_send_->setEnabled(writable && raw_session_ && !sample_flow_);
-    publish_->setEnabled(writable && raw_session_ && sample_flow_ && !publication_.valid());
+    auto update = [&](QPushButton* button, SendCapability kind) {
+        auto capability = CapabilityRegistry::active(kind, writable, raw_session_, sample_flow_,
+                                                     publication_.valid());
+        button->setEnabled(capability.availability == Availability::Authorized);
+        button->setToolTip(tr(capability.reason));
+    };
+    update(raw_send_, SendCapability::Raw);
+    update(publish_, SendCapability::Sample);
 }
 void MainWindow::releaseRaw() {
     if (!raw_session_)
@@ -527,6 +535,7 @@ bool MainWindow::saveNetworkImage(const Path& file, QString dest) {
     openProject(file);
     resize(1440, 900);
     workbench_.open("network");
+    drain();
     QApplication::processEvents();
     return grab().save(dest);
 }
