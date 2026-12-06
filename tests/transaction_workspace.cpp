@@ -34,6 +34,17 @@ int main(int argc, char** argv) {
         connect->click();
         if (!submit->isEnabled())
             return 3;
+        auto* input = workspace.findChild<QLineEdit*>(
+            "request." +
+            QString::fromStdString(d.schema(d.service(100).request_schema).fields.front().name));
+        if (!input)
+            return 7;
+        input->setText("999999999999");
+        if (submit->isEnabled())
+            return 8;
+        input->setText("0");
+        if (!submit->isEnabled())
+            return 9;
         submit->click();
         QElapsedTimer t;
         t.start();

@@ -8,6 +8,7 @@ struct ConnectionChoice {
     studio::NodeIdentity node{};
     uint32_t can{};
     bool fd{};
+    uint32_t sample{};
 };
 std::optional<ConnectionChoice> chooseConnection(QWidget*, const studio::Deployment&);
 } // namespace ui

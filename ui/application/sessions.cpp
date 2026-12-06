@@ -59,10 +59,20 @@ SessionId SessionController::attach(const Deployment& d, const PortConfig& port,
 }
 SessionId SessionController::attachRaw(const Deployment& d, const PortConfig& port,
                                        RawGrant grant) {
-    std::lock_guard lock(guard_);
     SessionConfig cfg{DeploymentSnapshot(d), {port}};
     cfg.raw = grant;
-    auto digest = content_digest(d.document);
+    return attachScoped(std::move(cfg), port);
+}
+SessionId SessionController::attachSample(const Deployment& d, const PortConfig& port,
+                                          uint32_t flow) {
+    SessionConfig cfg{DeploymentSnapshot(d), {port}};
+    cfg.sample_flow = flow;
+    return attachScoped(std::move(cfg), port);
+}
+SessionId SessionController::attachScoped(SessionConfig cfg, const PortConfig& port) {
+    std::lock_guard lock(guard_);
+    auto grant = cfg.raw;
+    auto digest = content_digest(cfg.deployment.get().document);
     auto id = host_.open(std::move(cfg));
     try {
         host_.start(id);
@@ -86,9 +96,22 @@ std::vector<TransactionSnapshot> SessionController::detach(SessionId id) {
     lock.unlock();
     host_.stop(id);
     auto result = host_.transactions(id);
+    auto transfers = host_.transfers(id);
     auto s = host_.inspect(id);
     host_.close(id);
     lock.lock();
+    auto retain = [&](std::string kind, Json row) {
+        if (history_.size() == 512)
+            history_.pop_front();
+        history_.push_back({{"session", key(id)},
+                            {"deployment", a.digest},
+                            {"kind", kind},
+                            {"evidence", std::move(row)}});
+    };
+    for (auto& t : result)
+        retain("Transaction", t.json());
+    for (auto& t : transfers)
+        retain("Stream", t.json());
     remember({key(id), "Participant", a.digest, a.port.source, stateName(s.state), s.error,
               s.received, s.event_drops});
     return result;
@@ -162,6 +185,23 @@ std::vector<SessionNotice> SessionController::catalog() const {
                         s.error, s.received, s.event_drops});
     }
     return rows;
+}
+Json SessionController::operations() {
+    std::lock_guard lock(guard_);
+    Json out = history_;
+    for (const auto& [id, a] : active_) {
+        for (auto& t : host_.transactions(id))
+            out.push_back({{"session", key(id)},
+                           {"deployment", a.digest},
+                           {"kind", "Transaction"},
+                           {"evidence", t.json()}});
+        for (auto& t : host_.transfers(id))
+            out.push_back({{"session", key(id)},
+                           {"deployment", a.digest},
+                           {"kind", "Stream"},
+                           {"evidence", t.json()}});
+    }
+    return out;
 }
 void SessionController::stopInputs() {
     std::lock_guard lock(guard_);

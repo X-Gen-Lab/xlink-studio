@@ -47,6 +47,7 @@ class StreamWorkspace final : public QWidget {
     QPlainTextEdit *descriptor_, *detail_;
     QLabel *status_, *progress_label_;
     QProgressBar* progress_;
+    std::array<QProgressBar*, 4> evidence_{};
     QPushButton *connect_, *start_, *pause_, *cancel_, *save_;
     std::future<studio::ObjectDescriptor> hash_;
     std::future<void> export_;

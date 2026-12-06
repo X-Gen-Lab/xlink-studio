@@ -8,7 +8,7 @@ std::optional<ConnectionChoice> chooseConnection(QWidget* parent, const Deployme
     dialog.setWindowTitle(QObject::tr("Connection manager"));
     dialog.resize(490, 300);
     QFormLayout form(&dialog);
-    QComboBox provider, mode, iface, node;
+    QComboBox provider, mode, iface, node, flow;
     QLineEdit address, rawId("0x08000123");
     QCheckBox fd;
     QSpinBox baud, port;
@@ -23,6 +23,11 @@ std::optional<ConnectionChoice> chooseConnection(QWidget* parent, const Deployme
                       i.id);
     auto nodes = [&] {
         node.clear();
+        flow.clear();
+        for (const auto& binding : d.bindings)
+            if (binding.interface == iface.currentData().toUInt() &&
+                d.flow(binding.flow).kind == "SAMPLE")
+                flow.addItem(QString::number(binding.flow), binding.flow);
         std::set<NodeIdentity> ids;
         auto i = iface.currentData().toUInt();
         for (auto& b : d.bindings)
@@ -49,6 +54,7 @@ std::optional<ConnectionChoice> chooseConnection(QWidget* parent, const Deployme
     form.addRow(QObject::tr("CAN FD"), &fd);
     form.addRow(QObject::tr("Local identity"), &node);
     form.addRow(QObject::tr("Authorized raw CAN ID"), &rawId);
+    form.addRow(QObject::tr("Authorized SAMPLE flow"), &flow);
     QLabel info;
     info.setWordWrap(true);
     form.addRow(&info);
@@ -58,7 +64,7 @@ std::optional<ConnectionChoice> chooseConnection(QWidget* parent, const Deployme
         mode.clear();
         mode.addItem(p == "virtual" ? "Simulator" : p == "replay" ? "Replay" : "Observer");
         if (can)
-            mode.addItem("Participant");
+            mode.addItems({"Participant", "Participant · SAMPLE"});
         form.setRowVisible(&baud, p == "uart");
         form.setRowVisible(&port, p == "udp" || p == "tcp");
         form.setRowVisible(&fd, can);
@@ -72,6 +78,7 @@ std::optional<ConnectionChoice> chooseConnection(QWidget* parent, const Deployme
     };
     auto role = [&] {
         bool tx = mode.currentText() == "Participant";
+        form.setRowVisible(&flow, mode.currentText() == "Participant · SAMPLE");
         form.setRowVisible(&node, tx);
         form.setRowVisible(&rawId, tx);
         info.setText(
@@ -127,6 +134,12 @@ std::optional<ConnectionChoice> chooseConnection(QWidget* parent, const Deployme
         auto n = node.currentData().toList();
         choice.node = {uint16_t(n[0].toUInt()), uint16_t(n[1].toUInt()), n[2].toULongLong()};
         choice.can = number(rawId.text().toStdString());
+    }
+    if (choice.mode == "Participant · SAMPLE") {
+        if (flow.currentIndex() < 0)
+            throw std::invalid_argument("No declared SAMPLE on this interface");
+        choice.sample = flow.currentData().toUInt();
+        choice.node = NodeIdentity::from(d.flow(choice.sample).source);
     }
     return choice;
 }

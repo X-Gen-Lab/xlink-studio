@@ -422,6 +422,17 @@ class Runtime {
             config_.command_capacity > 1024 || !config_.event_capacity ||
             config_.event_capacity > 65536)
             throw std::invalid_argument("invalid session capacity");
+        if (config_.sample_flow) {
+            const auto& deploy = config_.deployment.get();
+            const auto& f = deploy.flow(*config_.sample_flow);
+            if (config_.raw || config_.transactions || config_.ports.size() != 1 ||
+                f.kind != "SAMPLE" || config_.ports[0].mode != PortMode::Participant ||
+                config_.ports[0].local_node != NodeIdentity::from(f.source) ||
+                std::none_of(deploy.bindings.begin(), deploy.bindings.end(), [&](const auto& b) {
+                    return b.flow == f.id && b.interface == config_.ports[0].ingress.interface;
+                }))
+                throw std::invalid_argument("invalid SAMPLE grant");
+        }
         if (config_.raw) {
             const auto& grant = *config_.raw;
             const auto& deploy = config_.deployment.get();
@@ -530,6 +541,8 @@ class Runtime {
             reject("session is not running");
         if (p == config_.ports.end() || p->mode != PortMode::Participant)
             reject("interface has no send permission");
+        if (config_.raw || (config_.sample_flow && *config_.sample_flow != pub.flow))
+            reject("SAMPLE outside session grant");
         auto& flows = config_.deployment.get().flows;
         auto f =
             std::find_if(flows.begin(), flows.end(), [&](auto& f) { return f.id == pub.flow; });

@@ -4,6 +4,7 @@
 #include <QWidget>
 class QComboBox;
 class QLabel;
+class QFormLayout;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
@@ -48,7 +49,13 @@ class TransactionWorkspace final : public QWidget {
     TransactionTableModel model_;
     studio::Path store_;
     QComboBox* services_;
-    QLineEdit *port_, *reference_, *fields_, *key_;
+    QLineEdit *port_, *reference_, *key_;
+    QComboBox* units_;
+    QFormLayout* requestForm_;
+    QLabel* preview_;
+    std::vector<QLineEdit*> inputs_;
+    studio::Json requestFields() const;
+    bool preview();
     QPushButton *toggle_, *submit_, *cancel_, *forget_;
     QSpinBox* timeout_;
     QTableView* table_;

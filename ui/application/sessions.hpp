@@ -31,6 +31,8 @@ class SessionController {
     std::map<studio::SessionId, Active> active_;
     std::vector<Input> inputs_;
     std::deque<SessionNotice> terminal_;
+    std::deque<studio::Json> history_;
+    studio::SessionId attachScoped(studio::SessionConfig, const studio::PortConfig&);
     uint64_t serial_{};
     void remember(SessionNotice);
     static std::string key(studio::SessionId);
@@ -45,6 +47,9 @@ class SessionController {
                              const std::string& proof, const studio::Path& store);
     studio::SessionId attachRaw(const studio::Deployment&, const studio::PortConfig&,
                                 studio::RawGrant);
+    studio::Json operations();
+    studio::SessionId attachSample(const studio::Deployment&, const studio::PortConfig&,
+                                   uint32_t flow);
     std::vector<studio::TransactionSnapshot> detach(studio::SessionId);
     EventBatch events(studio::SessionId, uint64_t after, size_t limit);
     std::pair<std::string, std::shared_ptr<Runner>> startInput(const studio::Deployment&,

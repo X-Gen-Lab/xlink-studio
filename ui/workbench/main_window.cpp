@@ -399,13 +399,16 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::setInputMode(bool writable) {
     transactions_->setEnabled(writable);
     streams_->setEnabled(writable);
-    raw_send_->setEnabled(writable && raw_session_);
+    raw_send_->setEnabled(writable && raw_session_ && !sample_flow_);
+    publish_->setEnabled(writable && raw_session_ && sample_flow_ && !publication_.valid());
 }
 void MainWindow::releaseRaw() {
     if (!raw_session_)
         return;
     sessions_->detach(std::exchange(raw_session_, 0));
     raw_send_->setEnabled(false);
+    publish_->setEnabled(false);
+    sample_flow_.reset();
 }
 void MainWindow::connectionDialog() {
     auto choice = chooseConnection(this, project_);
@@ -419,12 +422,16 @@ void MainWindow::connectionDialog() {
         start_sim();
         return;
     }
-    if (choice->mode == "Participant") {
+    if (choice->mode.startsWith("Participant")) {
         releaseRaw();
         auto ingress = project_.ingress(choice->interface);
         PortConfig port{choice->source.toStdString(), ingress, PortMode::Participant, choice->node};
-        raw_session_ = sessions_->attachRaw(
-            project_, port, {choice->interface, choice->node, choice->can, choice->fd});
+        if (choice->sample) {
+            raw_session_ = sessions_->attachSample(project_, port, choice->sample);
+            sample_flow_ = choice->sample;
+        } else
+            raw_session_ = sessions_->attachRaw(
+                project_, port, {choice->interface, choice->node, choice->can, choice->fd});
         runner_->requestStop();
         raw_interface_ = choice->interface;
         source_ = port.source;
@@ -432,7 +439,10 @@ void MainWindow::connectionDialog() {
         can_->setText(QString("0x%1").arg(choice->can, 0, 16));
         fd_->setChecked(choice->fd);
         setInputMode(true);
-        workbench_.open("console");
+        if (sample_flow_)
+            sample_status_->setText(
+                tr("Authorized flow %1 · %2").arg(*sample_flow_).arg(choice->source));
+        workbench_.open(sample_flow_ ? "publisher" : "console");
         return;
     }
     auto doc = project_.document;

@@ -114,6 +114,18 @@ StreamWorkspace::StreamWorkspace(const Deployment& d, std::shared_ptr<SessionCon
     progress_->setRange(0, 1000);
     progress_->setFormat("%p%");
     box->addWidget(progress_);
+    auto* layers = new QGridLayout;
+    QStringList labels{tr("Source read"), tr("Locally queued"), tr("Peer confirmed"),
+                       tr("Durable checkpoint")};
+    for (int i = 0; i < 4; ++i) {
+        auto* bar = new QProgressBar;
+        bar->setRange(0, 1000);
+        bar->setFormat(tr("Unknown"));
+        layers->addWidget(new QLabel(labels[i]), i / 2, (i % 2) * 2);
+        layers->addWidget(bar, i / 2, (i % 2) * 2 + 1);
+        evidence_[i] = bar;
+    }
+    box->addLayout(layers);
     detail_ = new QPlainTextEdit;
     detail_->setReadOnly(true);
     box->addWidget(detail_, 1);
@@ -230,6 +242,10 @@ void StreamWorkspace::projectChanged() {
             service_->addItem(QString::fromStdString(s.name), s.id);
     progress_->setValue(0);
     progress_label_->clear();
+    for (auto* bar : evidence_) {
+        bar->setValue(0);
+        bar->setFormat(tr("Unknown"));
+    }
     detail_->clear();
     status_->setText(service_->count() ? "" : "工程中尚未声明 Stream 服务");
     controls();
@@ -260,6 +276,14 @@ void StreamWorkspace::refresh() {
                                  .arg(r.stream));
     progress_->setValue(r.total ? int(uint64_t(n.value_or(0)) * 1000 / r.total)
                                 : (r.state == "finished" ? 1000 : 0));
+    std::array<std::optional<uint32_t>, 4> offsets{
+        r.incoming ? std::nullopt : std::optional(r.source_read),
+        r.incoming ? std::nullopt : std::optional(r.locally_queued), r.peer_confirmed, r.durable};
+    for (size_t i = 0; i < offsets.size(); ++i) {
+        auto n = offsets[i];
+        evidence_[i]->setValue(n && r.total ? int(uint64_t(*n) * 1000 / r.total) : 0);
+        evidence_[i]->setFormat(n ? tr("%1 / %2 B").arg(*n).arg(r.total) : tr("Unknown"));
+    }
     auto detail = QString::fromStdString(r.json().dump(2));
     if (detail_->toPlainText() != detail)
         detail_->setPlainText(detail);

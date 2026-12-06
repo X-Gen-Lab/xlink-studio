@@ -1,5 +1,7 @@
 #include "transactions.hpp"
 #include <QtWidgets>
+#include <cmath>
+#include <limits>
 using namespace studio;
 namespace ui {
 namespace {
@@ -117,8 +119,15 @@ TransactionWorkspace::TransactionWorkspace(const Deployment& deployment,
     toggle_ = new QPushButton;
     toggle_->setObjectName("connect");
     form->addRow(toggle_);
-    fields_ = new QLineEdit;
-    form->addRow("请求字段 · 原始整数", fields_);
+    units_ = new QComboBox;
+    units_->addItems({tr("Raw integer"), tr("Physical value")});
+    form->addRow(tr("Input units"), units_);
+    requestForm_ = new QFormLayout;
+    form->addRow(requestForm_);
+    preview_ = new QLabel;
+    preview_->setWordWrap(true);
+    preview_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    form->addRow(tr("Encoded request"), preview_);
     key_ = new QLineEdit;
     key_->setMaxLength(128);
     form->addRow("业务操作键（可选）", key_);
@@ -185,8 +194,7 @@ TransactionWorkspace::TransactionWorkspace(const Deployment& deployment,
         }
     });
     action(submit_, [this] {
-        auto id = presenter_.submit(deployment_, services_->currentData().toUInt(),
-                                    Json::parse(fields_->text().toStdString()),
+        auto id = presenter_.submit(deployment_, services_->currentData().toUInt(), requestFields(),
                                     uint32_t(timeout_->value()) * 1000, key_->text().toStdString());
         refresh();
         table_->selectRow(model_.rowCount() - 1);
@@ -212,6 +220,11 @@ TransactionWorkspace::TransactionWorkspace(const Deployment& deployment,
             }
     });
     timer->start(100);
+    connect(units_, &QComboBox::currentIndexChanged, this, [this] {
+        for (auto* input : inputs_)
+            input->setText("0");
+        controls();
+    });
     projectChanged();
 }
 void TransactionWorkspace::projectChanged() {
@@ -226,17 +239,26 @@ void TransactionWorkspace::projectChanged() {
     controls();
 }
 void TransactionWorkspace::describe() {
+    inputs_.clear();
+    while (requestForm_->rowCount())
+        requestForm_->removeRow(0);
     if (services_->currentIndex() < 0) {
-        fields_->clear();
+        preview_->clear();
         identity_->clear();
         return;
     }
     auto& r = deployment_.service(services_->currentData().toUInt());
     auto& schema = deployment_.schema(r.request_schema);
-    Json values = Json::object();
-    for (auto& f : schema.fields)
-        values[f.name] = 0;
-    fields_->setText(display(values));
+    for (const auto& f : schema.fields) {
+        auto* input = new QLineEdit("0");
+        input->setMaxLength(32);
+        input->setObjectName("request." + QString::fromStdString(f.name));
+        requestForm_->addRow(QString::fromStdString(f.name + "  [" + f.type + "] " + f.unit),
+                             input);
+        inputs_.push_back(input);
+        connect(input, &QLineEdit::textChanged, this, [this] { controls(); });
+    }
+    controls();
     identity_->setText(QString("域 %1  ·  %2/%3 → %4/%5  ·  接口 %6  ·  %7")
                            .arg(r.source.domain)
                            .arg(r.source.node)
@@ -245,6 +267,51 @@ void TransactionWorkspace::describe() {
                            .arg(r.target.endpoint)
                            .arg(r.interface)
                            .arg(QString::fromStdString(r.mode)));
+}
+Json TransactionWorkspace::requestFields() const {
+    auto& svc = deployment_.service(services_->currentData().toUInt());
+    auto& schema = deployment_.schema(svc.request_schema);
+    Json raw = Json::object();
+    if (inputs_.size() != schema.fields.size())
+        throw std::logic_error("Schema selection changed");
+    for (size_t i = 0; i < inputs_.size(); ++i) {
+        const auto& f = schema.fields[i];
+        auto text = inputs_[i]->text().trimmed();
+        bool ok = false;
+        qint64 value;
+        if (units_->currentIndex() == 0) {
+            value = text.toLongLong(&ok, 10);
+        } else {
+            auto physical = text.toDouble(&ok);
+            auto units = physical / f.scale;
+            if (!ok || !std::isfinite(units) || std::abs(units) > double(UINT32_MAX))
+                throw std::out_of_range(f.name);
+            value = qRound64(units);
+            double tolerance = std::abs(units) * 2 * std::numeric_limits<double>::epsilon();
+            ok = std::abs(units - value) <= tolerance;
+        }
+        if (!ok)
+            throw std::invalid_argument("Value cannot be encoded in field " + f.name);
+        raw[f.name] = value;
+    }
+    return raw;
+}
+bool TransactionWorkspace::preview() {
+    if (services_->currentIndex() < 0) {
+        preview_->clear();
+        return false;
+    }
+    try {
+        auto values = requestFields();
+        const auto& svc = deployment_.service(services_->currentData().toUInt());
+        auto bytes = encode_fields(deployment_.schema(svc.request_schema), values);
+        preview_->setText(display(values) + "   HEX  " +
+                          QString::fromStdString(hex(bytes.data(), bytes.size())));
+        return true;
+    } catch (const std::exception& e) {
+        preview_->setText(QString::fromUtf8(e.what()));
+        return false;
+    }
 }
 void TransactionWorkspace::refresh() {
     auto* old = model_.row(table_->currentIndex().row());
@@ -275,7 +342,8 @@ void TransactionWorkspace::controls() {
     reference_->setEnabled(!active);
     toggle_->setText(active ? "关闭参与会话" : "打开事务参与会话");
     toggle_->setEnabled(services_->count() > 0);
-    submit_->setEnabled(active);
+    auto valid = preview();
+    submit_->setEnabled(active && valid);
     auto* r = model_.row(table_->currentIndex().row());
     bool pending = r && (r->at("state") == "admitted" || r->at("state") == "waiting_feedback");
     cancel_->setEnabled(active && pending);

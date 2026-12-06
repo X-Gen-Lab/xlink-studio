@@ -25,6 +25,7 @@ struct SessionConfig {
     std::optional<TransactionActivation> transactions;
     std::optional<NetworkActivation> routing;
     std::optional<RawGrant> raw;
+    std::optional<uint32_t> sample_flow;
 };
 struct SessionSnapshot {
     SessionId id{};

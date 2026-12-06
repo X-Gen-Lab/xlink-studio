@@ -25,7 +25,10 @@ class MainWindow final : public QMainWindow {
     Path capture_, replay_;
     studio::SessionId raw_session_{};
     studio::InterfaceId raw_interface_{};
-    QPushButton* raw_send_{};
+    QPushButton *raw_send_{}, *publish_{};
+    std::optional<uint32_t> sample_flow_;
+    std::future<PublicationSummary> publication_;
+    QLabel* sample_status_{};
     void connectionDialog();
     void releaseRaw();
     void setInputMode(bool writable);

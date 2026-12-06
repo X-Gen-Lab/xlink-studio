@@ -57,6 +57,85 @@ void MainWindow::buildConsole() {
 void MainWindow::buildServices() {
     transactions_ = new TransactionWorkspace(project_, sessions_);
     page("transactions", tr("Transactions · 事务"))->addWidget(transactions_);
+    auto* publisher = page("publisher", tr("SAMPLE publisher"));
+    auto* form = new QFormLayout;
+    publisher->addLayout(form);
+    auto* data = new QLineEdit;
+    auto* count = new QSpinBox;
+    auto* period = new QSpinBox;
+    auto* sequence = new QSpinBox;
+    count->setRange(1, 10000);
+    period->setRange(1, 10000000);
+    period->setValue(10000);
+    sequence->setRange(0, INT_MAX);
+    form->addRow(tr("Payload (HEX)"), data);
+    form->addRow(tr("First sequence"), sequence);
+    form->addRow(tr("Count"), count);
+    form->addRow(tr("Period (µs)"), period);
+    publisher->addWidget(button(tr("Connection manager…"), [this] { connectionDialog(); }));
+    publish_ = button(tr("Publish…"), [=, this] {
+        if (!sample_flow_ || !raw_session_ || publication_.valid())
+            return;
+        auto payload = unhex(data->text().toStdString(), 4096);
+        auto text = tr("Flow %1 · %2 messages · %3 µs · %4")
+                        .arg(*sample_flow_)
+                        .arg(count->value())
+                        .arg(period->value())
+                        .arg(data->text());
+        if (QMessageBox::question(this, tr("Publish SAMPLE"), text,
+                                  QMessageBox::Yes | QMessageBox::Cancel,
+                                  QMessageBox::Cancel) != QMessageBox::Yes)
+            return;
+        SamplePublication request{*sample_flow_, uint32_t(sequence->value()),
+                                  uint32_t(count->value()), uint32_t(period->value())};
+        request.payload = std::move(payload);
+        publication_ = sessions_->host().publish(raw_session_, raw_interface_, std::move(request));
+        publish_->setEnabled(false);
+    });
+    publish_->setEnabled(false);
+    publisher->addWidget(publish_);
+    sample_status_ = new QLabel(tr("Select a Participant SAMPLE connection."));
+    publisher->addWidget(sample_status_);
+    publisher->addStretch();
+    auto* timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, [this] {
+        if (!publication_.valid() ||
+            publication_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        guard([this] {
+            auto summary = publication_.get();
+            sample_status_->setText(tr("Driver accepted %1 · locally released %2 · %3")
+                                        .arg(summary.driver_accepted)
+                                        .arg(summary.locally_released)
+                                        .arg(qs(summary.error.value_or(""))));
+        });
+        publish_->setEnabled(raw_session_ && sample_flow_);
+    });
+    timer->start(100);
+    auto* operations = page("operations", tr("Operation history"));
+    auto* list = new QTreeWidget;
+    list->setHeaderLabels(
+        {tr("Session"), tr("Kind"), tr("ID"), tr("Local state"), tr("Remote result")});
+    operations->addWidget(list);
+    auto* detail = new QPlainTextEdit;
+    detail->setReadOnly(true);
+    operations->addWidget(detail);
+    connect(list, &QTreeWidget::currentItemChanged, this, [=](QTreeWidgetItem* item) {
+        detail->setPlainText(item ? item->data(0, Qt::UserRole).toString() : QString());
+    });
+    operations->addWidget(button(tr("Refresh operations"), [=, this] {
+        auto rows = sessions_->operations();
+        list->clear();
+        for (const auto& row : rows) {
+            const auto& v = row.at("evidence");
+            auto kind = row.at("kind").get<std::string>();
+            auto id = v.at(kind == "Stream" ? "transfer" : "operation");
+            auto* item = new QTreeWidgetItem(list, {qs(row.at("session")), qs(kind), qs(id.dump()),
+                                                    qs(v.at("state")),
+                                                    qs(v.value("remote", std::string("Unknown")))});
+            item->setData(0, Qt::UserRole, qs(row.dump(2)));
+        }
+    }));
     streams_ = new StreamWorkspace(project_, sessions_);
     page("streams", tr("Streams · 对象传输"))->addWidget(streams_);
 }

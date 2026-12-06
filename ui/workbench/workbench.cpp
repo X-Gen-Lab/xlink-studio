@@ -16,6 +16,8 @@ constexpr Entry entries[] = {{"schema", "Deployment & schema", "Project"},
                              {"console", "Frame console", "Operate"},
                              {"transactions", "Transactions", "Operate"},
                              {"streams", "Object transfers", "Operate"},
+                             {"publisher", "SAMPLE publisher", "Operate"},
+                             {"operations", "Operations", "Operate"},
                              {"lab", "Simulation", "Lab"},
                              {"replay", "Records & replay", "Sessions"}};
 constexpr const char* areas[] = {"Project", "Network", "Monitor", "Operate", "Lab", "Sessions"};
