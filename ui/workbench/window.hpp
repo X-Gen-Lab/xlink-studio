@@ -1,4 +1,5 @@
 #pragma once
+#include "../application/connection.hpp"
 #include "../network.hpp"
 #include "../runner.hpp"
 #include "../streams.hpp"
@@ -30,7 +31,10 @@ class MainWindow final : public QMainWindow {
     std::future<PublicationSummary> publication_;
     QLabel* sample_status_{};
     void connectionDialog();
+    void applyConnection(const ConnectionChoice&);
+    std::optional<ConnectionChoice> pending_connection_;
     void releaseRaw();
+    std::future<void> raw_closing_;
     void setInputMode(bool writable);
 
     uint64_t last_omitted_{}, driver_gaps_{}, protocol_gaps_{};
@@ -102,6 +106,7 @@ class MainWindow final : public QMainWindow {
     void launch(std::string source, Deployment d, Simulation sim = {}, uint64_t seek = 0,
                 std::optional<InterfaceId> binding = {});
     void start_sim();
+    void showInput(const InputView&);
     void open_replay();
     void show_bytes(uint64_t id, int start = -1, int length = 0);
     void select(int row);

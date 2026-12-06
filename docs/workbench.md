@@ -19,3 +19,35 @@ Connections 将实际编入的 Provider 映射到连接表单。SocketCAN 采用
 Traffic 的过滤器支持按接口编号或链路名、域、节点、Flow、CAN ID、原始记录号、时间、方向、状态和数值信号筛选。条件用 `&&` 连接，如 `domain == 1 && node == 20` 或 `signal.linear_velocity < 0`。缺少相应证据的字段不会匹配。查询错误时保留上一个有效筛选。
 
 实时表支持 10,000 到 50,000 条记录。记录离开缓存后，Find raw record 根据采集所属会话从 XCAP 分块索引查找并校验原始帧，索引缺失时在后台顺序读取。Scope 支持同步游标、上升沿触发和 CSV 导出。冻结保留显示快照，后台继续接收样本，已知采集缺口会断开曲线。
+
+## 工程草稿与 Network
+
+在 Project 的 Resources 树中右键创建、复制、修改或删除部署对象。删除前可以在草稿副本上检查影响。违反当前 Host 引用合同的修改会显示验证错误。Fields、Byte layout、Source 和 Deployment diff 共享草稿。保存草稿后，可另开会话采用该部署。会话清单包含采集时的部署指纹。
+
+Network 的 Declared 显示声明路径及双向预算。Observed 从选中归档读取通道活动和原始记录号。Local runtime 列出该部署的本地会话。Deployment diff 将当前部署与编辑中的草稿比较。在拓扑上选择带代次的节点，打开 Traffic 后单击 Filter selected node，可按完整身份筛选。跨代次报文会被排除。
+
+Generate SDK 3 deployment 调用选定 SDK 源码中的官方配置工具，需要本机 Python、上游指定版本的 PyYAML 和 C11 编译器。生成物写入新目录。工作台可打开生成的 studio.json，已装配的协议版本仍为 2.3.0。
+
+## 操作与证据记录
+
+使用连接管理器分别创建 Observer、Replay、Simulator 和限定范围的 Participant。Sessions 中双击运行中的输入会话可切换观察对象。关闭文档会保留在途业务，切换工程会结束旧工程的任务。SAMPLE 需要指定已声明的 Flow、周期、驻留上界和本地寿命。RPC 与 EVENT 根据所选业务 Schema 生成输入字段，显示原始整数与编码结果，超出范围或无法按比例编码时禁止提交。Operations 按会话和部署列出事务与对象传输，关闭后的索引保留最近 512 项。
+
+选择 Record to 后再打开 Participant，或在命令行的 session 命令上指定 `--capture NEW_DIRECTORY`。Host 在 SDK 入口之前为接收帧分配归档记录号。XEVT 的驱动交接、事务状态和结束事件携带同一个归档身份。只有持有反馈记录号的事件能定位相应原始帧。归档工作线程处理磁盘写入。队列资源耗尽或写入失败时会话进入故障结算。Events 按每页 200 项读取历史日志。回放时可从已选时间添加人工标注，标注写入独立文件。
+
+## 运行一份测试计划
+
+```sh
+xlink-cli lab-run --project examples/routed-robot.json --plan examples/routed-rpc-test.json --output reply-loss
+```
+
+该计划让虚拟网丢弃第一份 RPC 回复，检查恢复后的载荷、处理器执行次数和远端报告。结果目录包含原计划、断言报告和每次调用的独立 XCAP。每条断言使用 JSON Pointer 引用真实 SDK 仿真输出。断言不成立时 CLI 返回 3。Python 的 `Host.run_lab` 返回同一报告，Qt 的 Run test plan 可选取同一份 JSON 文件。
+
+## 软件资格验证
+
+```sh
+ctest --test-dir build --output-on-failure
+build/xlink-studio --interaction-profile examples/velocity.json interaction.json
+build/studio_soak examples/two-domain.json 259200
+```
+
+interaction-profile 测量虚拟输入期间实际文档激活与重绘。studio_soak 在同一进程中以单调墙钟运行指定秒数，记录 SDK 发布数量、驱动接纳、接收及队列丢弃。真实适配器的发送完成点、硬件时间戳、Bus-Off、热插拔和机器人混合负载另行验收。

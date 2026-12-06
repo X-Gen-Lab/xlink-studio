@@ -114,25 +114,33 @@ void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64
         }
         ingress = d.ingress(id);
     }
+    auto dest = source == "replay" ? Path{} : sessions_->pendingCapture();
+    auto previous = runner_;
+    const bool replacing = source == "replay" && source_ == "replay" && viewed_archive_ == replay_;
+    auto started = sessions_->startInput(d, source, replay_, dest, sim, seek, ingress);
+    if (replacing)
+        previous->requestStop();
+    auto view = sessions_->input(started.first);
+    if (view)
+        showInput(*view);
+}
+void MainWindow::showInput(const InputView& view) {
     releaseRaw();
     setInputMode(false);
-    runner_->requestStop();
+    runner_ = view.worker;
+    current_input_ = view.id;
+    source_ = view.source;
+    viewed_archive_ = view.archive;
+    replay_ = source_ == "replay" ? view.archive : Path{};
     traffic_.clear();
     last_omitted_ = driver_gaps_ = protocol_gaps_ = 0;
     fields_->clear();
     bytes_->clear();
     selected_ = nullptr;
-    scope_->clear();
-    projection(d);
-    source_ = source;
-    connection_->setText(qs(source + "  /  " + d.link_label()));
-    status_->setText(QObject::tr("Running"));
-    auto dest = source == "replay" ? Path{} : sessions_->pendingCapture();
-    viewed_archive_ = source == "replay" ? replay_ : dest;
     requested_.reset();
-    std::tie(current_input_, runner_) =
-        sessions_->startInput(d, source, replay_, dest, sim, seek, ingress);
-    context_.bind(qs(content_digest(d.document)), qs(current_input_));
+    projection(*view.deployment);
+    connection_->setText(qs(source_ + " / " + view.deployment->link_label()));
+    status_->setText(tr("Running"));
 }
 void MainWindow::start_sim() {
     Simulation sim;
@@ -248,6 +256,13 @@ void MainWindow::select(int row) {
     }
 }
 void MainWindow::drain() {
+    if (raw_closing_.valid() &&
+        raw_closing_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        guard([this] {
+            raw_closing_.get();
+            if (auto next = std::exchange(pending_connection_, {}))
+                applyConnection(*next);
+        });
     pollLookup();
     sessions_->poll();
     if (session_list_->isVisible()) {
@@ -382,8 +397,12 @@ bool MainWindow::self_test() {
            bytes_->toPlainText().contains("85 FF");
 }
 void MainWindow::closeEvent(QCloseEvent* event) {
+    pending_connection_.reset();
     sessions_->stopInputs();
-    if (sessions_->inputsRunning()) {
+    releaseRaw();
+    bool rpc = transactions_->quiesce(), stream = streams_->quiesce();
+    setEnabled(false);
+    if (sessions_->inputsRunning() || !rpc || !stream || raw_closing_.valid()) {
         event->ignore();
         if (!closing_) {
             closing_ = true;
@@ -406,7 +425,9 @@ void MainWindow::setInputMode(bool writable) {
 void MainWindow::releaseRaw() {
     if (!raw_session_)
         return;
-    sessions_->detach(std::exchange(raw_session_, 0));
+    auto id = std::exchange(raw_session_, 0);
+    raw_closing_ =
+        std::async(std::launch::async, [controller = sessions_, id] { controller->detach(id); });
     raw_send_->setEnabled(false);
     publish_->setEnabled(false);
     sample_flow_.reset();
@@ -415,51 +436,68 @@ void MainWindow::connectionDialog() {
     auto choice = chooseConnection(this, project_);
     if (!choice)
         return;
-    if (choice->mode == "Replay") {
+    pending_connection_.reset();
+    applyConnection(*choice);
+}
+void MainWindow::applyConnection(const ConnectionChoice& choice) {
+    if (choice.mode == "Replay") {
         open_replay();
         return;
     }
-    if (choice->mode == "Simulator") {
+    if (choice.mode == "Simulator") {
         start_sim();
         return;
     }
-    if (choice->mode.startsWith("Participant")) {
+    if (choice.mode.startsWith("Participant")) {
         releaseRaw();
-        auto ingress = project_.ingress(choice->interface);
-        PortConfig port{choice->source.toStdString(), ingress, PortMode::Participant, choice->node};
-        if (choice->sample) {
-            raw_session_ = sessions_->attachSample(project_, port, choice->sample);
-            sample_flow_ = choice->sample;
+        if (raw_closing_.valid()) {
+            pending_connection_ = choice;
+            status_->setText(tr("Waiting for the previous connection to drain…"));
+            return;
+        }
+        auto ingress = project_.ingress(choice.interface);
+        PortConfig port{choice.source.toStdString(), ingress, PortMode::Participant, choice.node};
+        if (choice.sample) {
+            raw_session_ = sessions_->attachSample(project_, port, choice.sample);
+            sample_flow_ = choice.sample;
         } else
             raw_session_ = sessions_->attachRaw(
-                project_, port, {choice->interface, choice->node, choice->can, choice->fd});
-        runner_->requestStop();
-        raw_interface_ = choice->interface;
+                project_, port, {choice.interface, choice.node, choice.can, choice.fd});
+        runner_ = std::make_shared<Runner>();
+        current_input_ = "participant/" + std::to_string(raw_session_);
+        viewed_archive_.clear();
+        requested_.reset();
+        traffic_.clear();
+        fields_->clear();
+        bytes_->clear();
+        projection(project_);
+        raw_interface_ = choice.interface;
         source_ = port.source;
-        connection_->setText(tr("Participant · %1").arg(choice->source));
-        can_->setText(QString("0x%1").arg(choice->can, 0, 16));
-        fd_->setChecked(choice->fd);
+        connection_->setText(tr("Participant · %1").arg(choice.source));
+        can_->setText(QString("0x%1").arg(choice.can, 0, 16));
+        fd_->setChecked(choice.fd);
         setInputMode(true);
         if (sample_flow_)
             sample_status_->setText(
-                tr("Authorized flow %1 · %2").arg(*sample_flow_).arg(choice->source));
+                tr("Authorized flow %1 · %2").arg(*sample_flow_).arg(choice.source));
         workbench_.open(sample_flow_ ? "publisher" : "console");
         return;
     }
     auto doc = project_.document;
-    if (!explicit_project_ || (choice->provider != "socketcan" && choice->provider != "qtcan")) {
+    if (!explicit_project_ || (choice.provider != "socketcan" && choice.provider != "qtcan")) {
         doc["flows"] = Json::array();
         if (doc.at("format") == 2)
             doc["bindings"] = Json::array();
     }
     if (doc.at("format") == 1)
-        doc["link"] = choice->source.toStdString();
-    launch(choice->source.toStdString(), Deployment::parse(doc), {}, 0, choice->interface);
+        doc["link"] = choice.source.toStdString();
+    launch(choice.source.toStdString(), Deployment::parse(doc), {}, 0, choice.interface);
 }
 void MainWindow::openProject(const Path& file) {
+    pending_connection_.reset();
     auto d = Deployment::load(file);
     Engine valid(d);
-    runner_->requestStop();
+    sessions_->stopInputs();
     runner_ = std::make_shared<Runner>();
     current_input_.clear();
     viewed_archive_.clear();
@@ -561,6 +599,7 @@ void MainWindow::buildToolbar() {
     });
     action(QObject::tr("Open recording"), [&] { open_replay(); });
     action(QObject::tr("Stop"), [&] {
+        pending_connection_.reset();
         runner_->requestStop();
         releaseRaw();
         setInputMode(true);

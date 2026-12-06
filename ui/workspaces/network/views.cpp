@@ -23,6 +23,10 @@ void MainWindow::buildNetwork() {
             network_inspector_->highlight(*selected->node);
     });
     topology->insertWidget(0, network_inspector_);
+    topology->setStretchFactor(0, 5);
+    topology->setStretchFactor(1, 2);
+    topology->setStretchFactor(2, 1);
+    topology->setSizes({420, 140, 90});
     auto* mode = new QComboBox;
     mode->setObjectName("topologyOrigin");
     mode->addItems({tr("Declared"), tr("Observed"), tr("Local runtime"), tr("Deployment diff")});

@@ -154,7 +154,8 @@ SessionController::startInput(const Deployment& d, std::string source, Path repl
                         source == "replay" ? replay.string() : source,
                         "Running",
                         {}},
-                       w});
+                       {id, source, std::make_shared<const Deployment>(d), w,
+                        source == "replay" ? replay : capture}});
     return {id, w};
 }
 void SessionController::poll() {
@@ -172,14 +173,14 @@ void SessionController::poll() {
         }
     for (auto i = inputs_.begin(); i != inputs_.end();) {
         auto& r = i->row;
-        r.received = i->worker->seen;
-        r.dropped = i->worker->omitted;
-        if (i->worker->running) {
+        r.received = i->view.worker->seen;
+        r.dropped = i->view.worker->omitted;
+        if (i->view.worker->running) {
             ++i;
             continue;
         }
-        r.state = i->worker->failed ? "Faulted" : "Closed";
-        r.detail = i->worker->result();
+        r.state = i->view.worker->failed ? "Faulted" : "Closed";
+        r.detail = i->view.worker->result();
         remember(r);
         i = inputs_.erase(i);
     }
@@ -213,14 +214,21 @@ Json SessionController::operations() {
     }
     return out;
 }
+std::optional<InputView> SessionController::input(const std::string& id) const {
+    std::lock_guard lock(guard_);
+    for (const auto& i : inputs_)
+        if (i.row.id == id)
+            return i.view;
+    return {};
+}
 void SessionController::stopInputs() {
     std::lock_guard lock(guard_);
     for (auto& i : inputs_)
-        i.worker->requestStop();
+        i.view.worker->requestStop();
 }
 bool SessionController::inputsRunning() const {
     std::lock_guard lock(guard_);
     return std::any_of(inputs_.begin(), inputs_.end(),
-                       [](auto& i) { return i.worker->running.load(); });
+                       [](auto& i) { return i.view.worker->running.load(); });
 }
 } // namespace ui

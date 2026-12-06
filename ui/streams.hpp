@@ -59,5 +59,9 @@ class StreamWorkspace final : public QWidget {
     explicit StreamWorkspace(const studio::Deployment&, std::shared_ptr<SessionController>,
                              studio::Path store = {});
     void projectChanged();
+    bool quiesce() {
+        presenter_.close();
+        return !presenter_.pending() && !hash_.valid() && !export_.valid();
+    }
 };
 } // namespace ui

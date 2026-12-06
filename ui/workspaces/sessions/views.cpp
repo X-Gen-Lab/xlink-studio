@@ -33,6 +33,17 @@ void MainWindow::buildSessions() {
         tree({tr("Session"), tr("Mode"), tr("Source"), tr("State"), tr("Received"), tr("Dropped")});
     session_list_->setObjectName("sessionCatalog");
     rep->addWidget(session_list_);
+    connect(session_list_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* row) {
+        guard([&] {
+            auto view = sessions_->input(row->text(0).toStdString());
+            if (!view) {
+                status_->setText(tr("Select a running input session or open its recording."));
+                return;
+            }
+            showInput(*view);
+            workbench_.open("traffic");
+        });
+    });
     auto* events = new QTreeWidget;
     events->setHeaderLabels({tr("Time (µs)"), tr("Recorded event"), tr("Origin")});
     auto* review = new QPushButton(tr("Read historical events"));

@@ -64,6 +64,12 @@ void MainWindow::buildServices() {
     auto* count = new QSpinBox;
     auto* period = new QSpinBox;
     auto* sequence = new QSpinBox;
+    auto* residence = new QSpinBox;
+    residence->setRange(1, INT_MAX);
+    residence->setValue(100000);
+    auto* lifetime = new QSpinBox;
+    lifetime->setRange(1, INT_MAX);
+    lifetime->setValue(500000);
     count->setRange(1, 10000);
     period->setRange(1, 10000000);
     period->setValue(10000);
@@ -72,6 +78,8 @@ void MainWindow::buildServices() {
     form->addRow(tr("First sequence"), sequence);
     form->addRow(tr("Count"), count);
     form->addRow(tr("Period (µs)"), period);
+    form->addRow(tr("Declared path residence bound (µs)"), residence);
+    form->addRow(tr("Local lifetime (µs)"), lifetime);
     publisher->addWidget(button(tr("Connection manager…"), [this] { connectionDialog(); }));
     publish_ = button(tr("Publish…"), [=, this] {
         if (!sample_flow_ || !raw_session_ || publication_.valid())
@@ -88,6 +96,8 @@ void MainWindow::buildServices() {
             return;
         SamplePublication request{*sample_flow_, uint32_t(sequence->value()),
                                   uint32_t(count->value()), uint32_t(period->value())};
+        request.residence_us = uint32_t(residence->value());
+        request.lifetime_us = uint32_t(lifetime->value());
         request.payload = std::move(payload);
         publication_ = sessions_->host().publish(raw_session_, raw_interface_, std::move(request));
         publish_->setEnabled(false);

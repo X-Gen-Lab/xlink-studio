@@ -11,6 +11,12 @@ struct EventBatch {
     uint64_t cursor{}, missed{};
     std::vector<studio::RuntimeEvent> events;
 };
+struct InputView {
+    std::string id, source;
+    std::shared_ptr<const studio::Deployment> deployment;
+    std::shared_ptr<Runner> worker;
+    studio::Path archive;
+};
 // The catalog owns Host runtimes. Views hold attachments, never driver objects.
 class SessionController {
     struct Active {
@@ -24,7 +30,7 @@ class SessionController {
     };
     struct Input {
         SessionNotice row;
-        std::shared_ptr<Runner> worker;
+        InputView view;
     };
     mutable std::mutex guard_;
     studio::SessionManager host_;
@@ -68,6 +74,7 @@ class SessionController {
     void poll();
     std::vector<SessionNotice> catalog() const;
     void stopInputs();
+    std::optional<InputView> input(const std::string&) const;
     bool inputsRunning() const;
 };
 } // namespace ui

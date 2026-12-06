@@ -58,23 +58,32 @@ void TransactionTableModel::replace(const std::vector<TransactionSnapshot>& inco
 void TransactionPresenter::open(const Deployment& d, uint32_t service, const std::string& source,
                                 const std::string& proof, const Path& store) {
     const auto& r = d.service(service);
-    if (connected() || source.empty() || proof.empty())
+    if (closing() || connected() || source.empty() || proof.empty())
         throw std::invalid_argument("需要接口名称和链路隔离依据");
     PortConfig port{source, d.ingress(r.interface), PortMode::Participant,
                     NodeIdentity::from(r.source)};
     session_ = sessions_->attach(d, port, proof, store);
     cursor_ = 0;
+    permitted_service_ = service;
 }
-std::vector<TransactionSnapshot> TransactionPresenter::stop() {
+void TransactionPresenter::stop() {
     if (!session_)
-        return {};
+        return;
     auto id = *session_;
-    auto rows = sessions_->detach(id);
     session_.reset();
-    return rows;
+    closing_ = std::async(std::launch::async,
+                          [controller = sessions_, id] { return controller->detach(id); });
+}
+std::optional<std::vector<TransactionSnapshot>> TransactionPresenter::closed() {
+    if (!closing_.valid() ||
+        closing_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return {};
+    return closing_.get();
 }
 OperationId TransactionPresenter::submit(const Deployment& d, uint32_t id, const Json& fields,
                                          uint32_t timeout, std::string key) {
+    if (id != permitted_service_)
+        throw std::invalid_argument("Service outside transaction grant");
     auto payload = encode_fields(d.schema(d.service(id).request_schema), fields);
     return sessions_->host().submitTransaction(session_.value(), id, std::move(payload),
                                                transaction_now() + timeout, std::move(key));
@@ -172,24 +181,13 @@ TransactionWorkspace::TransactionWorkspace(const Deployment& deployment,
             [this] { selection(); });
     action(toggle_, [this] {
         if (presenter_.connected()) {
-            model_.replace(presenter_.stop());
-            selection();
-            if (auto* items = qobject_cast<QStandardItemModel*>(services_->model()))
-                for (int i = 0; i < services_->count(); ++i)
-                    items->item(i)->setEnabled(true);
-            status_->setText("参与会话已关闭");
+            discard_closed_ = false;
+            presenter_.stop();
+            status_->setText(tr("Closing session…"));
         } else {
             presenter_.open(deployment_, services_->currentData().toUInt(),
                             port_->text().trimmed().toStdString(),
                             reference_->text().trimmed().toStdString(), store_);
-            auto& selected = deployment_.service(services_->currentData().toUInt());
-            if (auto* items = qobject_cast<QStandardItemModel*>(services_->model()))
-                for (int i = 0; i < services_->count(); ++i) {
-                    auto& other = deployment_.service(services_->itemData(i).toUInt());
-                    items->item(i)->setEnabled(other.interface == selected.interface &&
-                                               NodeIdentity::from(other.source) ==
-                                                   NodeIdentity::from(selected.source));
-                }
             model_.replace({});
             status_->setText("事务参与会话已打开");
         }
@@ -213,6 +211,21 @@ TransactionWorkspace::TransactionWorkspace(const Deployment& deployment,
     });
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] {
+        if (presenter_.closing()) {
+            try {
+                if (auto rows = presenter_.closed()) {
+                    if (!discard_closed_) {
+                        model_.replace(*rows);
+                        selection();
+                        status_->setText(tr("Session detached"));
+                    }
+                    controls();
+                }
+            } catch (const std::exception& e) {
+                status_->setText(QString::fromUtf8(e.what()));
+                controls();
+            }
+        }
         if (isVisible() && presenter_.connected())
             try {
                 refresh();
@@ -229,6 +242,7 @@ TransactionWorkspace::TransactionWorkspace(const Deployment& deployment,
     projectChanged();
 }
 void TransactionWorkspace::projectChanged() {
+    discard_closed_ = true;
     presenter_.stop();
     model_.replace({});
     services_->clear();
@@ -338,12 +352,12 @@ void TransactionWorkspace::selection() {
 }
 void TransactionWorkspace::controls() {
     bool active = presenter_.connected();
-    services_->setEnabled(services_->count() > 0);
+    services_->setEnabled(!active && !presenter_.closing() && services_->count() > 0);
     port_->setEnabled(!active);
     reference_->setEnabled(!active);
     toggle_->setText(active ? QObject::tr("Close participant session")
                             : QObject::tr("Open transaction session"));
-    toggle_->setEnabled(services_->count() > 0);
+    toggle_->setEnabled(!presenter_.closing() && services_->count() > 0);
     auto valid = preview();
     submit_->setEnabled(active && valid);
     auto* r = model_.row(table_->currentIndex().row());

@@ -123,7 +123,7 @@ bool TrafficQuery::matches(const Observation& o, const Deployment& d) const {
                 known = true;
                 auto key =
                     o.detail.at("domain").dump() + "/" + o.detail.at(node).dump() + "/" + g.dump();
-                matched |= key == t.value;
+                matched |= key == t.value.get_ref<const std::string&>();
             }
             if (!known || (t.op == "==" ? !matched : matched))
                 return false;

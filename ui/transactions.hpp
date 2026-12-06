@@ -27,6 +27,8 @@ class TransactionPresenter {
     std::shared_ptr<SessionController> sessions_;
     std::optional<studio::SessionId> session_;
     uint64_t cursor_{};
+    uint32_t permitted_service_{};
+    std::future<std::vector<studio::TransactionSnapshot>> closing_;
 
   public:
     explicit TransactionPresenter(std::shared_ptr<SessionController> sessions)
@@ -36,7 +38,11 @@ class TransactionPresenter {
     }
     void open(const studio::Deployment&, uint32_t, const std::string&, const std::string&,
               const studio::Path&);
-    std::vector<studio::TransactionSnapshot> stop();
+    void stop();
+    bool closing() const {
+        return closing_.valid();
+    }
+    std::optional<std::vector<studio::TransactionSnapshot>> closed();
     studio::OperationId submit(const studio::Deployment&, uint32_t, const studio::Json&, uint32_t,
                                std::string);
     void cancel(studio::OperationId);
@@ -54,6 +60,7 @@ class TransactionWorkspace final : public QWidget {
     QFormLayout* requestForm_;
     QLabel* preview_;
     std::vector<QLineEdit*> inputs_;
+    bool discard_closed_{};
     studio::Json requestFields() const;
     bool preview();
     QPushButton *toggle_, *submit_, *cancel_, *forget_;
@@ -70,5 +77,9 @@ class TransactionWorkspace final : public QWidget {
     explicit TransactionWorkspace(const studio::Deployment&, std::shared_ptr<SessionController>,
                                   studio::Path store = {});
     void projectChanged();
+    bool quiesce() {
+        presenter_.stop();
+        return !presenter_.closing();
+    }
 };
 } // namespace ui

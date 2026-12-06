@@ -21,6 +21,35 @@ int main(int argc, char** argv) {
     auto database = std::filesystem::temp_directory_path() /
                     ("studio-catalog-" + std::to_string(transaction_now()) + ".db");
     try {
+        ui::SessionController inputs;
+        auto observed = Deployment::example();
+        Simulation sim;
+        sim.count = 100000;
+        auto oneInput = inputs.startInput(observed, "virtual", {}, {}, sim, 0, {});
+        auto twoInput = inputs.startInput(observed, "virtual", {}, {}, sim, 0, {});
+        require(oneInput.first != twoInput.first &&
+                    inputs.input(oneInput.first)->worker != inputs.input(twoInput.first)->worker,
+                "simultaneous input isolation");
+        inputs.stopInputs();
+        const auto& sampleFlow = observed.flows.front();
+        auto iface = observed.interfaces.front().id;
+        PortConfig tx{"sample-source", observed.ingress(iface), PortMode::Participant,
+                      NodeIdentity::from(sampleFlow.source)};
+        std::unique_ptr<ITransportPort> otherPort;
+        ui::SessionController sampleController([&](const auto& cfg) {
+            auto pair =
+                make_virtual_can_pair(cfg, {"monitor", cfg.ingress, PortMode::Observer}, 128);
+            otherPort = std::move(pair.second);
+            return std::move(pair.first);
+        });
+        auto sampleId = sampleController.attachSample(observed, tx, sampleFlow.id);
+        SamplePublication request{sampleFlow.id,        1, 1, 10000, 500000, 100000,
+                                  {0x85, 0xff, 0x2d, 0}};
+        auto released = sampleController.host().publish(sampleId, iface, request).get();
+        require(!released.error && released.locally_released == 1, "SAMPLE grant does not deliver");
+        ++request.flow;
+        denied([&] { sampleController.host().publish(sampleId, iface, request); });
+        sampleController.detach(sampleId);
         auto d = Deployment::load(argv[1]);
         auto& service = d.services.front();
         PortConfig port{"test", d.ingress(service.interface), PortMode::Participant,

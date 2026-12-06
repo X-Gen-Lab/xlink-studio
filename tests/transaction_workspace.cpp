@@ -58,6 +58,11 @@ int main(int argc, char** argv) {
         workspace.findChild<QSpinBox*>("timeout")->setValue(3000);
         submit->click();
         connect->click();
+        t.restart();
+        while (t.elapsed() < 4000 && model->index(1, 2).data().toString() != "cancelled") {
+            app.processEvents();
+            QThread::msleep(5);
+        }
         return !submit->isEnabled() && model->index(1, 2).data().toString() == "cancelled" ? 0 : 5;
     } catch (const std::exception& e) {
         std::cerr << e.what() << "\n";
