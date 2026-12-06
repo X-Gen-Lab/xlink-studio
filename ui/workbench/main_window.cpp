@@ -9,6 +9,8 @@ void MainWindow::clear_charts() {
     scope_->clear();
 }
 void MainWindow::bind_chart(Scope* chart) {
+    chart->onCursor = [this](uint64_t t) { context_.seek(t); };
+    chart->onTrigger = [this] { freeze_->setChecked(true); };
     auto selected = signal_->currentData().toList();
     if (selected.size() == 3)
         chart->select(selected[0].toUInt(), selected[1].toUInt(),
@@ -39,6 +41,8 @@ QVBoxLayout* MainWindow::page(QString id, QString title) {
 }
 void MainWindow::projection(const Deployment& d) {
     context_.bind(qs(content_digest(d.document)), qs(current_input_));
+    viewed_ = d;
+    filter_->project(&viewed_);
     workbench_.project(d);
     network_inspector_->setProject(d);
     network_->clear();
@@ -113,6 +117,7 @@ void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64
     setInputMode(false);
     runner_->requestStop();
     traffic_.clear();
+    last_omitted_ = driver_gaps_ = protocol_gaps_ = 0;
     fields_->clear();
     bytes_->clear();
     selected_ = nullptr;
@@ -122,6 +127,8 @@ void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64
     connection_->setText(qs(source + "  /  " + d.link_label()));
     status_->setText("运行中");
     auto dest = source == "replay" ? Path{} : capture_;
+    viewed_archive_ = source == "replay" ? replay_ : dest;
+    requested_.reset();
     std::tie(current_input_, runner_) =
         sessions_->startInput(d, source, replay_, dest, sim, seek, ingress);
     context_.bind(qs(content_digest(d.document)), qs(current_input_));
@@ -145,11 +152,51 @@ void MainWindow::open_replay() {
     workbench_.open("replay");
 }
 void MainWindow::show_bytes(uint64_t id, int start, int length) {
-    auto f = traffic_.frame(id);
-    if (!f) {
-        bytes_->setPlainText("原始记录已离开显示窗口，可在采集文件中定位。");
+    requested_.reset();
+    if (auto* frame = traffic_.frame(id)) {
+        renderBytes(*frame, start, length);
         return;
     }
+    if (viewed_archive_.empty()) {
+        bytes_->setPlainText(tr("Record has left the live cache. No archive was configured."));
+        return;
+    }
+    requested_ = Lookup{id, start, length, context_.session(), viewed_archive_};
+    bytes_->setPlainText(tr("Reading capture…"));
+    pollLookup();
+}
+void MainWindow::pollLookup() {
+    if (reading_ && lookup_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto old = *reading_;
+        reading_.reset();
+        try {
+            auto frame = lookup_.get();
+            if (requested_ && requested_->record == old.record &&
+                requested_->session == old.session && context_.session() == old.session) {
+                auto display = *requested_;
+                requested_.reset();
+                if (frame)
+                    renderBytes(*frame, display.start, display.length);
+                else
+                    bytes_->setPlainText(tr("Record unavailable in archive"));
+            }
+        } catch (const std::exception& e) {
+            if (requested_ && requested_->session == old.session &&
+                requested_->record == old.record) {
+                requested_.reset();
+                bytes_->setPlainText(QString::fromUtf8(e.what()));
+            }
+        }
+    }
+    if (!reading_ && requested_) {
+        reading_ = requested_;
+        lookup_ = std::async(std::launch::async,
+                             [r = *reading_] { return archive_frame(r.file, r.record); });
+    }
+}
+void MainWindow::renderBytes(const Frame& frame, int start, int length) {
+    const auto* f = &frame;
+    auto id = f->id;
     QString html =
         "<p>记录 " + QString::number(id) + " · CAN " + QString::number(f->can, 16) + "</p><pre>";
     auto bytes = f->bytes();
@@ -202,6 +249,7 @@ void MainWindow::select(int row) {
     }
 }
 void MainWindow::drain() {
+    pollLookup();
     sessions_->poll();
     if (session_list_->isVisible()) {
         auto rows = sessions_->catalog();
@@ -227,8 +275,18 @@ void MainWindow::drain() {
     std::deque<Observation> batch;
     std::string note;
     runner_->drain(batch, note);
+    if (last_omitted_ != runner_->omitted) {
+        scope_->gap();
+        for (auto* chart : pinned_)
+            chart->gap();
+        last_omitted_ = runner_->omitted;
+    }
     for (auto& o : batch) {
-        if (!freeze_->isChecked()) {
+        if (o.raw.flags & Gap)
+            driver_gaps_ += o.raw.lost;
+        if (o.state == "gap" && !(o.raw.flags & Gap))
+            ++protocol_gaps_;
+        {
             scope_->append(o);
             for (auto* chart : pinned_)
                 chart->append(o);
@@ -258,9 +316,13 @@ void MainWindow::drain() {
         status_->setText(qs(note));
         workbench_.notify(qs(note));
     }
-    counters_->setText(QString("记录 %1   ·   显示队列覆盖 %2")
-                           .arg(runner_->seen.load())
-                           .arg(runner_->omitted.load()));
+    counters_->setText(
+        tr("RX %1 · Driver gaps %2 · Protocol gaps %3 · UI queue %4 · Cache evictions %5")
+            .arg(runner_->seen.load())
+            .arg(driver_gaps_)
+            .arg(protocol_gaps_)
+            .arg(runner_->omitted.load())
+            .arg(traffic_.evictions));
 }
 MainWindow::MainWindow() {
     setWindowTitle("XLink Studio");
@@ -401,6 +463,8 @@ void MainWindow::buildToolbar() {
         runner_->requestStop();
         runner_ = std::make_shared<Runner>();
         current_input_.clear();
+        viewed_archive_.clear();
+        requested_.reset();
         releaseRaw();
         setInputMode(true);
         project_ = d;

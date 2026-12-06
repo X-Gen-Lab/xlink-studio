@@ -390,4 +390,48 @@ std::optional<Frame> Replay::next() {
         return {};
     return s.batch.at(s.cursor++);
 }
+std::optional<Frame> archive_frame(const Path& path, uint64_t id) {
+    if (!id)
+        return {};
+    Replay reader(path);
+    auto& state = *reader.state_;
+    auto index = (path / "index.sqlite").u8string();
+    sqlite3* db = nullptr;
+    sqlite3_stmt* stmt = nullptr;
+    int64_t first = 0, offset = 0;
+    if (id <= INT64_MAX &&
+        sqlite3_open_v2(reinterpret_cast<const char*>(index.c_str()), &db, SQLITE_OPEN_READONLY,
+                        nullptr) == SQLITE_OK &&
+        sqlite3_prepare_v2(db,
+                           "SELECT first_id,file_offset FROM blocks WHERE first_id<=? ORDER BY "
+                           "first_id DESC LIMIT 1",
+                           -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(id));
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            first = sqlite3_column_int64(stmt, 0);
+            offset = sqlite3_column_int64(stmt, 1);
+        }
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    if (first > 0 && offset >= 8 && id - uint64_t(first) < block_records) {
+        state.file.seekg(offset);
+        state.info.frames = first - 1;
+        try {
+            state.block();
+            auto n = id - uint64_t(first);
+            if (n < state.batch.size() && state.batch[n].id == id)
+                return state.batch[n];
+        } catch (const std::exception&) {
+        } // Retry the authoritative stream when the optional index is stale.
+    }
+    Replay sequential(path);
+    while (auto f = sequential.next()) {
+        if (f->id == id)
+            return f;
+        if (f->id > id)
+            break;
+    }
+    return {};
+}
 } // namespace studio

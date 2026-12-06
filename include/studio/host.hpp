@@ -208,6 +208,7 @@ class Recorder {
 class Replay {
   public:
     explicit Replay(const Path&);
+    friend std::optional<Frame> archive_frame(const Path&, uint64_t);
     ~Replay();
     const Deployment& deployment() const;
     std::optional<Frame> next();

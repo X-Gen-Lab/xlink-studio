@@ -4,6 +4,7 @@
 #include "../streams.hpp"
 #include "../traffic.hpp"
 #include "../transactions.hpp"
+#include "../workspaces/monitor/traffic_filter.hpp"
 #include "workbench.hpp"
 #include <QtWidgets>
 #include <set>
@@ -28,7 +29,22 @@ class MainWindow final : public QMainWindow {
     void releaseRaw();
     void setInputMode(bool writable);
 
+    uint64_t last_omitted_{}, driver_gaps_{}, protocol_gaps_{};
     Traffic traffic_;
+    Deployment viewed_ = project_;
+    TrafficFilter* filter_{};
+    Path viewed_archive_;
+    struct Lookup {
+        uint64_t record;
+        int start, length;
+        QString session;
+        Path file;
+    };
+    std::optional<Lookup> requested_, reading_;
+    std::future<std::optional<Frame>> lookup_;
+    void pollLookup();
+    void renderBytes(const Frame&, int, int);
+
     Scope* scope_{};
     QGridLayout* charts_{};
     std::vector<Scope*> pinned_;

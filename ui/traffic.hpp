@@ -1,7 +1,9 @@
 #pragma once
 #include "studio/host.hpp"
 #include <QAbstractTableModel>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QTextStream>
 #include <QWidget>
 #include <cmath>
 #include <deque>
@@ -14,7 +16,18 @@ class Traffic : public QAbstractTableModel {
     std::deque<Observation> rows_;
 
   public:
-    static constexpr int limit = 2048;
+    int limit = 20000;
+    uint64_t evictions{};
+    void capacity(int value) {
+        limit = std::clamp(value, 10000, 50000);
+        int excess = rowCount() - limit;
+        if (excess > 0) {
+            beginRemoveRows({}, 0, excess - 1);
+            rows_.erase(rows_.begin(), rows_.begin() + excess);
+            evictions += excess;
+            endRemoveRows();
+        }
+    }
     int rowCount(const QModelIndex& = {}) const override {
         return int(rows_.size());
     }
@@ -58,15 +71,19 @@ class Traffic : public QAbstractTableModel {
     void clear() {
         beginResetModel();
         rows_.clear();
+        evictions = 0;
         endResetModel();
     }
     void append(std::deque<Observation>& items) {
         if (items.empty())
             return;
-        while (int(items.size()) > limit)
+        while (int(items.size()) > limit) {
             items.pop_front();
+            ++evictions;
+        }
         int remove = std::max(0, rowCount() + int(items.size()) - limit);
         if (remove) {
+            evictions += remove;
             beginRemoveRows({}, 0, remove - 1);
             rows_.erase(rows_.begin(), rows_.begin() + remove);
             endRemoveRows();
@@ -90,38 +107,105 @@ class Scope : public QWidget {
     struct Point {
         uint64_t us;
         double y;
+        bool gap{};
     };
-    std::deque<Point> points_;
+    std::deque<Point> points_, frozen_;
+    bool frozen{}, discontinuity{}, triggered_{};
+    uint64_t end_us_{}, frozen_end_{}, cursor_{};
+    std::optional<double> trigger_;
+    const auto& visiblePoints() const {
+        return frozen ? frozen_ : points_;
+    }
+    std::pair<uint64_t, uint64_t> range() const {
+        auto end = frozen ? frozen_end_ : end_us_;
+        return {end > 10000000 ? end - 10000000 : 0, std::max<uint64_t>(end, 1)};
+    }
+
     std::string name_, unit_;
     InterfaceId interface_{};
     uint32_t flow_{};
 
   public:
+    std::function<void(uint64_t)> onCursor;
+    std::function<void()> onTrigger;
+    void setTrigger(std::optional<double> value) {
+        trigger_ = value;
+        triggered_ = false;
+    }
+    void setCursor(uint64_t t) {
+        cursor_ = t;
+        update();
+    }
+    void gap() {
+        discontinuity = true;
+    }
+    void freeze(bool hold) {
+        if (frozen == hold)
+            return;
+        frozen = hold;
+        if (hold) {
+            frozen_ = points_;
+            frozen_end_ = end_us_;
+        } else
+            frozen_.clear();
+        update();
+    }
+    void exportCsv(QTextStream& out) const {
+        out << "time_us,value,gap_before\n";
+        for (auto& p : visiblePoints())
+            out << p.us << ',' << QString::number(p.y, 'g', 16) << ',' << int(p.gap) << '\n';
+    }
     void select(InterfaceId interface, uint32_t flow, std::string name) {
         interface_ = interface;
         flow_ = flow;
         name_ = std::move(name);
-        points_.clear();
-        update();
+        clear();
     }
     void append(const Observation& o) {
+        end_us_ = std::max(end_us_, o.raw.us);
+        if ((o.raw.flags & Gap) || o.state == "gap") {
+            discontinuity = true;
+            return;
+        }
         auto interface = o.raw.ingress.interface ? o.raw.ingress.interface : 1;
         if (interface != interface_ || !o.detail.contains("fields") || o.detail.at("flow") != flow_)
             return;
         for (auto& f : o.detail["fields"])
             if (f.at("name") == name_) {
                 unit_ = f.at("unit");
-                points_.push_back({o.raw.us, f.at("value")});
+                double value = f.at("value");
+                bool cross = trigger_ && !triggered_ && !discontinuity && !points_.empty() &&
+                             points_.back().y < *trigger_ && value >= *trigger_;
+                points_.push_back({o.raw.us, value, discontinuity});
+                discontinuity = false;
+                if (cross) {
+                    triggered_ = true;
+                    if (onTrigger)
+                        onTrigger();
+                }
                 while (points_.size() > 20000 || points_.back().us - points_.front().us > 10000000)
                     points_.pop_front();
             }
     }
     void clear() {
         points_.clear();
+        frozen_.clear();
+        end_us_ = frozen_end_ = cursor_ = 0;
+        discontinuity = false;
+        triggered_ = false;
         update();
     }
 
   protected:
+    void mousePressEvent(QMouseEvent* e) override {
+        QRect plot = rect().adjusted(74, 35, -24, -42);
+        if (!plot.contains(e->position().toPoint()) || !onCursor)
+            return;
+        auto [lo, hi] = range();
+        onCursor(lo +
+                 uint64_t((hi - lo) *
+                          std::clamp((e->position().x() - plot.left()) / plot.width(), 0., 1.)));
+    }
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.fillRect(rect(), QColor("#142431"));
@@ -135,11 +219,12 @@ class Scope : public QWidget {
         }
         p.setPen(QColor("#cadde6"));
         p.drawText(12, 21, qs(std::to_string(flow_) + "  /  " + name_ + "  " + unit_));
-        if (points_.empty()) {
+        const auto& points = visiblePoints();
+        if (points.empty()) {
             p.drawText(plot, Qt::AlignCenter, "等待采样");
             return;
         }
-        auto [low, high] = std::minmax_element(points_.begin(), points_.end(),
+        auto [low, high] = std::minmax_element(points.begin(), points.end(),
                                                [](auto a, auto b) { return a.y < b.y; });
         double ymin = low->y, ymax = high->y;
         if (ymin == ymax) {
@@ -148,11 +233,18 @@ class Scope : public QWidget {
         }
         p.drawText(8, plot.top() + 6, QString::number(ymax, 'g', 5));
         p.drawText(8, plot.bottom(), QString::number(ymin, 'g', 5));
-        uint64_t start = points_.front().us,
-                 duration = std::max<uint64_t>(1, points_.back().us - start);
+        auto [start, until] = range();
+        uint64_t duration = std::max<uint64_t>(1, until - start);
+        p.drawText(plot.topRight() - QPoint(160, 7),
+                   QString("min %1   max %2").arg(low->y, 0, 'g', 5).arg(high->y, 0, 'g', 5));
+        if (cursor_ >= start && cursor_ <= until) {
+            int x = plot.left() + int(double(cursor_ - start) / duration * plot.width());
+            p.setPen(QPen(QColor("#F59E0B"), 1, Qt::DashLine));
+            p.drawLine(x, plot.top(), x, plot.bottom());
+            p.setPen(QColor("#cadde6"));
+        }
         p.drawText(plot.left(), height() - 12, QString::number(start / 1e6, 'f', 3) + " s");
-        p.drawText(plot.right() - 75, height() - 12,
-                   QString::number(points_.back().us / 1e6, 'f', 3) + " s");
+        p.drawText(plot.right() - 75, height() - 12, QString::number(until / 1e6, 'f', 3) + " s");
         auto y = [&](double v) {
             return plot.bottom() - int((v - ymin) / (ymax - ymin) * plot.height());
         };
@@ -169,7 +261,14 @@ class Scope : public QWidget {
             previous = {last, end};
             have = true;
         };
-        for (auto pt : points_) {
+        for (auto pt : points) {
+            if (pt.us < start || pt.us > until)
+                continue;
+            if (pt.gap) {
+                flush();
+                have = false;
+                last = -1;
+            }
             int x = plot.left() + int(double(pt.us - start) / duration * plot.width());
             int v = y(pt.y);
             if (x != last) {

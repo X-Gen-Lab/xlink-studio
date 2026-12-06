@@ -7,14 +7,44 @@ void MainWindow::buildTraffic() {
     table_ = new QTableView;
     auto filter = new QLineEdit;
     filter->setObjectName("documentSearch");
-    filter->setPlaceholderText("筛选 CAN ID、状态或十六进制数据");
+    filter->setPlaceholderText(tr("domain == 1 && node == 20"));
     ins->addWidget(filter);
-    auto proxy = new QSortFilterProxyModel(table_);
+    auto* proxy = filter_ = new TrafficFilter(traffic_, table_);
     proxy->setSourceModel(&traffic_);
-    proxy->setFilterKeyColumn(-1);
-    proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
     table_->setModel(proxy);
-    connect(filter, &QLineEdit::textChanged, proxy, &QSortFilterProxyModel::setFilterFixedString);
+    auto* error = new QLabel;
+    error->hide();
+    ins->addWidget(error);
+    connect(filter, &QLineEdit::textChanged, this, [this, error](const QString& text) {
+        try {
+            filter_->expression(text.toStdString());
+            error->hide();
+        } catch (const std::exception& e) {
+            error->setText(tr("Previous filter retained · %1").arg(QString::fromUtf8(e.what())));
+            error->show();
+        }
+    });
+    QSettings prefs("X-Gen-Lab", "XLink Studio");
+    traffic_.capacity(prefs.value("monitor/rows", 20000).toInt());
+    workbench_.fileMenu()->addAction(
+        workbench_.commands.add(tr("Traffic cache capacity…"), {}, [this] {
+            bool ok;
+            auto n = QInputDialog::getInt(this, tr("Traffic cache"), tr("Maximum visible records"),
+                                          traffic_.limit, 10000, 50000, 1000, &ok);
+            if (ok) {
+                traffic_.capacity(n);
+                QSettings("X-Gen-Lab", "XLink Studio").setValue("monitor/rows", n);
+            }
+        }));
+    ins->addWidget(button(tr("Find raw record…"), [this] {
+        bool ok;
+        auto text = QInputDialog::getText(this, tr("Raw evidence"), tr("Record number"),
+                                          QLineEdit::Normal, {}, &ok);
+        bool valid = false;
+        auto id = text.toULongLong(&valid);
+        if (ok && valid && id)
+            show_bytes(id);
+    }));
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->horizontalHeader()->setStretchLastSection(true);
     split->addWidget(table_);
@@ -49,6 +79,40 @@ void MainWindow::buildScope() {
     scope_ = new Scope;
     scope_->setMinimumHeight(200);
     charts_->addWidget(scope_, 0, 0);
+    connect(freeze_, &QCheckBox::toggled, this, [this](bool hold) {
+        scope_->freeze(hold);
+        for (auto* c : pinned_)
+            c->freeze(hold);
+    });
+    connect(&context_, &WorkspaceContext::timeChanged, this, [this] {
+        auto t = context_.time().value_or(0);
+        scope_->setCursor(t);
+        for (auto* c : pinned_)
+            c->setCursor(t);
+    });
+    controls->addWidget(button(tr("Trigger…"), [this] {
+        bool ok = false;
+        auto level =
+            QInputDialog::getDouble(this, tr("Rising-edge trigger"),
+                                    tr("Threshold in signal units"), 0, -1e15, 1e15, 6, &ok);
+        if (ok) {
+            scope_->setTrigger(level);
+            freeze_->setChecked(false);
+        }
+    }));
+    controls->addWidget(button(tr("Export CSV…"), [this] {
+        auto file = QFileDialog::getSaveFileName(this, tr("Scope samples"), {}, "CSV (*.csv)");
+        if (file.isEmpty())
+            return;
+        QSaveFile out(file);
+        if (!out.open(QIODevice::WriteOnly))
+            throw std::runtime_error("Cannot open CSV");
+        QTextStream csv(&out);
+        scope_->exportCsv(csv);
+        csv.flush();
+        if (csv.status() != QTextStream::Ok || !out.commit())
+            throw std::runtime_error("Cannot save CSV");
+    }));
     controls->addWidget(button("固定曲线", [&] {
         if (signal_->currentIndex() < 0 || pinned_.size() >= 31)
             return;
