@@ -5,12 +5,12 @@ void MainWindow::buildNetwork() {
     auto net = page("network", tr("Network and flows"));
     network_ = tree({QObject::tr("Link"), "Flow", QObject::tr("Binding"),
                      QObject::tr("Source → destination"), "Schema"});
-    auto topology = new QSplitter(Qt::Vertical);
+    auto* topology = network_tabs_ = new QTabWidget;
     topology_ = tree({QObject::tr("Declared object"), QObject::tr("Identity source")});
     topology_->setRootIsDecorated(true);
     topology_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    topology->addWidget(topology_);
-    topology->addWidget(network_);
+    topology->addTab(topology_, tr("Devices and endpoints"));
+    topology->addTab(network_, tr("Channel bindings"));
     network_inspector_ = new NetworkInspector;
     network_inspector_->selectNode = [this](NodeIdentity id) {
         auto name = QString("%1 / %2").arg(id.domain).arg(id.node);
@@ -22,11 +22,7 @@ void MainWindow::buildNetwork() {
         if (selected && selected->node)
             network_inspector_->highlight(*selected->node);
     });
-    topology->insertWidget(0, network_inspector_);
-    topology->setStretchFactor(0, 5);
-    topology->setStretchFactor(1, 2);
-    topology->setStretchFactor(2, 1);
-    topology->setSizes({420, 140, 90});
+    topology->insertTab(0, network_inspector_, tr("Topology"));
     auto* mode = new QComboBox;
     mode->setObjectName("topologyOrigin");
     mode->addItems({tr("Declared"), tr("Observed"), tr("Local runtime"), tr("Deployment diff")});
@@ -67,8 +63,11 @@ void MainWindow::buildNetwork() {
                         tr("Previous query is closing. Select Inspect to refresh."));
                     return;
                 }
-                reader->start(cli, {"topology", "--session",
-                                    QString::fromStdString(viewed_archive_.string())});
+                QStringList args{"topology", "--session",
+                                 QString::fromStdString(viewed_archive_.string())};
+                if (auto time = context_.time())
+                    args << "--through-us" << QString::number(*time);
+                reader->start(cli, args);
             } else if (index == 2) {
                 QStringList rows;
                 for (const auto& session : sessions_->catalog())

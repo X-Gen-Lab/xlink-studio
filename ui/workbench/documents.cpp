@@ -37,7 +37,7 @@ Documents::Documents(QWidget* parent) : QSplitter(parent), parking_(new QWidget(
 void Documents::add(QString id, QString title, QWidget* w) {
     w->setParent(parking_);
     w->setProperty("documentId", id);
-    documents_.insert(id, {title, w});
+    documents_.insert(id, {title.replace("&", "&&"), w});
 }
 int Documents::paneOf(QWidget* w) const {
     for (int i = 0; i < 2; ++i)

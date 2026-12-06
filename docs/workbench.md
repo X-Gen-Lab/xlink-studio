@@ -4,7 +4,7 @@
 
 中心标签支持关闭、重开和左右或上下分屏。View → Layouts 提供工程设计、在线调试、网络诊断和离线分析布局。关闭文档后其运行中的操作继续由 Host 推进。Inspector 显示工程对象的部署依据或所选记录的观测内容。Activity log 保留最近 512 项通知。
 
-Ctrl+P 搜索资源，Ctrl+Shift+P 打开命令面板，Ctrl+B 和 Ctrl+J 切换资源树和日志，Ctrl+Tab 切换文档，F6 冻结或继续波形显示。主题与版本化布局存入当前用户的 QSettings。会话权限和对外发送须重新取得。
+Ctrl+P 搜索资源，Ctrl+Shift+P 打开命令面板，Ctrl+B 和 Ctrl+J 切换资源树和日志，Ctrl+Tab 切换文档，F6 冻结或继续波形显示。主题与版本化布局存入当前用户的 QSettings。Settings 下的 Language 在下次启动时切换工作台语言。会话权限和对外发送须重新取得。
 
 ## 会话、连接和证据
 
@@ -18,13 +18,13 @@ Connections 将实际编入的 Provider 映射到连接表单。SocketCAN 采用
 
 Traffic 的过滤器支持按接口编号或链路名、域、节点、Flow、CAN ID、原始记录号、时间、方向、状态和数值信号筛选。条件用 `&&` 连接，如 `domain == 1 && node == 20` 或 `signal.linear_velocity < 0`。缺少相应证据的字段不会匹配。查询错误时保留上一个有效筛选。
 
-实时表支持 10,000 到 50,000 条记录。记录离开缓存后，Find raw record 根据采集所属会话从 XCAP 分块索引查找并校验原始帧，索引缺失时在后台顺序读取。Scope 支持同步游标、上升沿触发和 CSV 导出。冻结保留显示快照，后台继续接收样本，已知采集缺口会断开曲线。
+实时表支持 10,000 到 50,000 条记录。记录离开缓存后，Find raw record 根据采集所属会话从 XCAP 分块索引查找并校验原始帧，索引缺失时在后台顺序读取。Query archive 在独立进程中用同一套类型化条件重新分析归档，每页显示 100 条匹配记录。CLI 的 query 和 Python 的 Host.query 提供相同的分页合同。Scope 支持独立右轴叠加、同步游标、上升沿触发和 CSV 导出。切换或固定信号时从当前会话的有界 Signal Store 加载已有数据。冻结保留显示快照，后台继续接收样本，已知采集缺口会断开曲线。
 
 ## 工程草稿与 Network
 
-在 Project 的 Resources 树中右键创建、复制、修改或删除部署对象。删除前可以在草稿副本上检查影响。违反当前 Host 引用合同的修改会显示验证错误。Fields、Byte layout、Source 和 Deployment diff 共享草稿。保存草稿后，可另开会话采用该部署。会话清单包含采集时的部署指纹。
+在 Project 的 Resources 树中右键创建、复制、修改或删除部署对象。Find references 和 Go to referenced definition 定位当前模型内的关联对象。删除前可以在草稿副本上检查影响。违反当前 Host 引用合同的修改会显示验证错误。Fields、Byte layout、Source 和 Deployment diff 共享草稿。保存草稿后，可另开会话采用该部署。会话清单包含采集时的部署指纹。
 
-Network 的 Declared 显示声明路径及双向预算。Observed 从选中归档读取通道活动和原始记录号。Local runtime 列出该部署的本地会话。Deployment diff 将当前部署与编辑中的草稿比较。在拓扑上选择带代次的节点，打开 Traffic 后单击 Filter selected node，可按完整身份筛选。跨代次报文会被排除。
+Network 的 Declared 显示声明路径及双向预算。Observed 从选中归档读取通道活动和原始记录号。Local runtime 列出该部署的本地会话。Deployment diff 将当前部署与编辑中的草稿比较。在拓扑上选择带代次的节点，打开 Traffic 后单击 Filter selected node，可按完整身份筛选。跨代次报文会被排除。Observed 的归档查询可使用当前光标的时间上界。
 
 Generate SDK 3 deployment 调用选定 SDK 源码中的官方配置工具，需要本机 Python、上游指定版本的 PyYAML 和 C11 编译器。生成物写入新目录。工作台可打开生成的 studio.json，已装配的协议版本仍为 2.3.0。
 

@@ -178,4 +178,40 @@ bool TrafficQuery::matches(const Observation& o, const Deployment& d) const {
     }
     return true;
 }
+Json query_archive(const Path& directory, const TrafficQuery& query, uint64_t after,
+                   uint32_t limit) {
+    if (!limit || limit > 200)
+        throw std::invalid_argument("Archive page must contain 1–200 observations");
+    Replay replay(directory);
+    Json rows = Json::array();
+    uint64_t next = after;
+    bool more = false;
+    Session session(replay.deployment(), [&](const Observation& o) {
+        if (o.raw.id <= after || !query.matches(o, replay.deployment()))
+            return;
+        if (rows.size() == limit) {
+            more = true;
+            return;
+        }
+        rows.push_back({{"record", o.raw.id},
+                        {"time_us", o.raw.us},
+                        {"interface", o.raw.ingress.interface},
+                        {"state", o.state},
+                        {"flow", o.detail.value("flow", Json(nullptr))}});
+        next = o.raw.id;
+    });
+    while (!more) {
+        auto f = replay.next();
+        if (!f)
+            break;
+        session.process(*f);
+    }
+    return {{"origin", "reanalysis"},
+            {"archive_session", replay.session_identity()},
+            {"deployment_digest", content_digest(replay.deployment().document)},
+            {"rows", std::move(rows)},
+            {"after", next},
+            {"more", more},
+            {"complete_archive", more ? Json(nullptr) : Json(replay.info().complete)}};
+}
 } // namespace studio

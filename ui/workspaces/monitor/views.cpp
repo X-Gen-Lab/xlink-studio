@@ -101,6 +101,82 @@ void MainWindow::buildTraffic() {
         if (ok && valid && id)
             show_bytes(id);
     }));
+    ins->addWidget(button(tr("Query archive…"), [this, filter] {
+        if (viewed_archive_.empty())
+            throw std::invalid_argument("Select a recorded session first");
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Archive query"));
+        dialog.resize(700, 460);
+        QVBoxLayout layout(&dialog);
+        QLineEdit expr(filter->text());
+        QPushButton search(tr("Search")), next(tr("Next page"));
+        QTreeWidget rows;
+        QLabel status;
+        rows.setHeaderLabels({tr("Record"), tr("Time (µs)"), tr("Interface"), tr("State")});
+        layout.addWidget(&expr);
+        layout.addWidget(&search);
+        layout.addWidget(&rows);
+        layout.addWidget(&status);
+        layout.addWidget(&next);
+        next.setEnabled(false);
+        QProcess worker;
+        auto dir = viewed_archive_;
+        uint64_t after = 0, record = 0;
+        QString query;
+        auto run = [&] {
+            QString exe = QCoreApplication::applicationDirPath() + "/xlink-cli";
+#ifdef Q_OS_WIN
+            exe += ".exe";
+#endif
+            search.setEnabled(false);
+            next.setEnabled(false);
+            rows.clear();
+            status.setText(tr("Reading capture…"));
+            worker.start(exe,
+                         {"query", "--session", QString::fromStdString(dir.string()), "--where",
+                          query, "--after", QString::number(after), "--limit", "100"});
+        };
+        connect(&search, &QPushButton::clicked, &dialog, [&] {
+            after = 0;
+            query = expr.text();
+            run();
+        });
+        connect(&next, &QPushButton::clicked, &dialog, run);
+        connect(&worker, &QProcess::errorOccurred, &dialog, [&] {
+            status.setText(worker.errorString());
+            search.setEnabled(true);
+        });
+        connect(&worker, &QProcess::finished, &dialog, [&](int code, QProcess::ExitStatus) {
+            search.setEnabled(true);
+            if (code) {
+                status.setText(QString::fromUtf8(worker.readAllStandardError()));
+                return;
+            }
+            try {
+                auto page = Json::parse(worker.readAllStandardOutput().toStdString());
+                after = page.at("after");
+                next.setEnabled(page.at("more").get<bool>());
+                for (auto& r : page.at("rows"))
+                    new QTreeWidgetItem(&rows, {qs(r["record"].dump()), qs(r["time_us"].dump()),
+                                                qs(r["interface"].dump()), qs(r["state"])});
+                status.setText(
+                    tr("%1 matching records on this page").arg(rows.topLevelItemCount()));
+            } catch (const std::exception& e) {
+                status.setText(qs(e.what()));
+            }
+        });
+        connect(&rows, &QTreeWidget::itemActivated, &dialog, [&](QTreeWidgetItem* item) {
+            record = item->text(0).toULongLong();
+            dialog.accept();
+        });
+        query = expr.text();
+        run();
+        dialog.exec();
+        if (worker.state() != QProcess::NotRunning)
+            worker.kill();
+        if (record && dir == viewed_archive_)
+            show_bytes(record);
+    }));
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->horizontalHeader()->setStretchLastSection(true);
     split->addWidget(table_);
@@ -146,6 +222,25 @@ void MainWindow::buildScope() {
         for (auto* c : pinned_)
             c->setCursor(t);
     });
+    controls->addWidget(button(tr("Compare…"), [this] {
+        QStringList names{tr("No comparison")};
+        for (int i = 0; i < signal_->count(); ++i)
+            names << signal_->itemText(i);
+        bool ok = false;
+        auto choice = QInputDialog::getItem(this, tr("Overlay signal"),
+                                            tr("Independent right axis"), names, 0, false, &ok);
+        if (!ok)
+            return;
+        auto i = names.indexOf(choice) - 1;
+        if (i < 0) {
+            scope_->compare({});
+            return;
+        }
+        auto v = signal_->itemData(i).toList();
+        if (v.size() == 3)
+            scope_->compare(
+                SignalKey{uint16_t(v[0].toUInt()), v[1].toUInt(), v[2].toString().toStdString()});
+    }));
     controls->addWidget(button(tr("Trigger…"), [this] {
         bool ok = false;
         auto level =

@@ -24,7 +24,8 @@ NetworkInspector::NetworkInspector(QWidget* parent) : QWidget(parent) {
     summary_->setWordWrap(true);
     bar->addWidget(summary_, 1);
     layout->addLayout(bar);
-    auto split = new QSplitter;
+    auto split = new QSplitter(Qt::Vertical);
+    layout->setContentsMargins(8, 8, 8, 8);
     scene_ = new QGraphicsScene(this);
     view_ = new QGraphicsView(scene_);
     connect(scene_, &QGraphicsScene::selectionChanged, this, [this] {
@@ -44,9 +45,10 @@ NetworkInspector::NetworkInspector(QWidget* parent) : QWidget(parent) {
     paths_->setModel(model_);
     paths_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     split->addWidget(paths_);
-    split->setStretchFactor(0, 1);
+    split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 1);
-    layout->addWidget(split);
+    split->setSizes({360, 180});
+    layout->addWidget(split, 1);
     connect(service_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { select(); });
 }
 void NetworkInspector::setProject(const Deployment& d) {
@@ -132,7 +134,7 @@ void NetworkInspector::select() {
             auto [id, depth] = pending.front();
             pending.pop();
             auto row = rows[depth]++;
-            positions[id] = QPointF(depth * 164, (base + row) * 98);
+            positions[id] = QPointF(depth * 194, (base + row) * 104);
             height = std::max(height, row + 1);
             for (auto& [_, c] : plan_->channels) {
                 if (c.a != id && c.b != id)
@@ -160,13 +162,17 @@ void NetworkInspector::select() {
     }
     for (auto& [id, pos] : positions) {
         auto& s = plan_->stations.at(id);
-        auto box = scene_->addRect(-53, -24, 106, 48, QPen(fg), QBrush(bg));
+        auto box = scene_->addRect(-61, -27, 122, 54, QPen(QColor("#548B9D"), 1.5),
+                                   palette().brush(QPalette::Window));
         box->setPos(pos);
         box->setData(0, id.first);
         box->setData(1, id.second);
         box->setData(2, QVariant::fromValue(qulonglong(s.generation)));
         box->setFlag(QGraphicsItem::ItemIsSelectable);
         auto label = scene_->addSimpleText(QString::fromStdString(s.device) + "\n" + name(id));
+        QFont font = view_->font();
+        font.setPointSizeF(11);
+        label->setFont(font);
         label->setBrush(fg);
         label->setAcceptedMouseButtons(Qt::NoButton);
         label->setPos(

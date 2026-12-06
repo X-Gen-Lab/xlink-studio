@@ -46,6 +46,9 @@ void MainWindow::projection(const Deployment& d) {
     filter_->project(&viewed_);
     workbench_.project(d);
     network_inspector_->setProject(d);
+    network_tabs_->setTabEnabled(0, bool(d.network));
+    network_tabs_->setCurrentIndex(d.network ? 0 : 1);
+    project_label_->setText(qs(d.revision));
     network_->clear();
     topology_->clear();
     for (const auto& device : d.devices) {
@@ -566,6 +569,13 @@ void MainWindow::buildToolbar() {
     auto bar = addToolBar(tr("Session"));
     bar->setObjectName("sessionToolbar");
     bar->setMovable(false);
+    auto* brand = new QLabel("XLink Studio");
+    brand->setObjectName("brand");
+    bar->addWidget(brand);
+    project_label_ = new QLabel;
+    project_label_->setObjectName("projectLabel");
+    bar->addWidget(project_label_);
+    bar->addSeparator();
     auto action = [&](QString name, auto fn) {
         auto* a = workbench_.commands.add(name, {}, [this, fn] { guard(fn); });
         bar->addAction(a);

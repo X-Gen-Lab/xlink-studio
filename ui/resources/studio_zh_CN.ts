@@ -802,5 +802,193 @@
       <source>Workspaces</source>
       <translation>工作区</translation>
     </message>
+    <message>
+      <source>Resources</source>
+      <translation>资源</translation>
+    </message>
+    <message>
+      <source>Object</source>
+      <translation>对象</translation>
+    </message>
+    <message>
+      <source>Draft path</source>
+      <translation>草稿路径</translation>
+    </message>
+    <message>
+      <source>Create object…</source>
+      <translation>创建对象…</translation>
+    </message>
+    <message>
+      <source>Edit definition…</source>
+      <translation>编辑定义…</translation>
+    </message>
+    <message>
+      <source>Duplicate…</source>
+      <translation>复制…</translation>
+    </message>
+    <message>
+      <source>Rename…</source>
+      <translation>重命名…</translation>
+    </message>
+    <message>
+      <source>Find references</source>
+      <translation>查找引用</translation>
+    </message>
+    <message>
+      <source>Go to referenced definition</source>
+      <translation>跳转到引用的定义</translation>
+    </message>
+    <message>
+      <source>Check removal impact</source>
+      <translation>检查移除影响</translation>
+    </message>
+    <message>
+      <source>Remove…</source>
+      <translation>移除…</translation>
+    </message>
+    <message>
+      <source>References</source>
+      <translation>引用</translation>
+    </message>
+    <message>
+      <source>Topology</source>
+      <translation>拓扑</translation>
+    </message>
+    <message>
+      <source>Topology and paths</source>
+      <translation>拓扑与路径</translation>
+    </message>
+    <message>
+      <source>Channel bindings</source>
+      <translation>通道绑定</translation>
+    </message>
+    <message>
+      <source>Devices and endpoints</source>
+      <translation>设备和端点</translation>
+    </message>
+    <message>
+      <source>Interfaces</source>
+      <translation>接口</translation>
+    </message>
+    <message>
+      <source>Flows</source>
+      <translation>通信流</translation>
+    </message>
+    <message>
+      <source>Schemas</source>
+      <translation>数据类型</translation>
+    </message>
+    <message>
+      <source>Deployment fingerprint</source>
+      <translation>部署指纹</translation>
+    </message>
+    <message>
+      <source>Communication overview</source>
+      <translation>通信概况</translation>
+    </message>
+    <message>
+      <source>Metric</source>
+      <translation>指标</translation>
+    </message>
+    <message>
+      <source>Evidence</source>
+      <translation>证据</translation>
+    </message>
+    <message>
+      <source>RX records / s</source>
+      <translation>接收记录／秒</translation>
+    </message>
+    <message>
+      <source>Local TX or echo / s</source>
+      <translation>本地发送或回显／秒</translation>
+    </message>
+    <message>
+      <source>Driver loss</source>
+      <translation>驱动丢帧</translation>
+    </message>
+    <message>
+      <source>Protocol gaps</source>
+      <translation>协议缺口</translation>
+    </message>
+    <message>
+      <source>UI queue drops</source>
+      <translation>显示队列丢弃</translation>
+    </message>
+    <message>
+      <source>Display cache evictions</source>
+      <translation>显示缓存淘汰</translation>
+    </message>
+    <message>
+      <source>Recorder</source>
+      <translation>记录器</translation>
+    </message>
+    <message>
+      <source>Bus load</source>
+      <translation>总线负载</translation>
+    </message>
+    <message>
+      <source>Filter selected node</source>
+      <translation>筛选选中节点</translation>
+    </message>
+    <message>
+      <source>Query archive…</source>
+      <translation>查询归档…</translation>
+    </message>
+    <message>
+      <source>Archive query</source>
+      <translation>归档查询</translation>
+    </message>
+    <message>
+      <source>Search</source>
+      <translation>搜索</translation>
+    </message>
+    <message>
+      <source>Next page</source>
+      <translation>下一页</translation>
+    </message>
+    <message>
+      <source>Compare…</source>
+      <translation>叠加信号…</translation>
+    </message>
+    <message>
+      <source>Overlay signal</source>
+      <translation>叠加信号</translation>
+    </message>
+    <message>
+      <source>Independent right axis</source>
+      <translation>独立右轴</translation>
+    </message>
+    <message>
+      <source>No comparison</source>
+      <translation>取消叠加</translation>
+    </message>
+    <message>
+      <source>Declared path residence bound (µs)</source>
+      <translation>路径驻留上界（µs）</translation>
+    </message>
+    <message>
+      <source>Local lifetime (µs)</source>
+      <translation>本地寿命（µs）</translation>
+    </message>
+    <message>
+      <source>Participant · %1</source>
+      <translation>参与节点 · %1</translation>
+    </message>
+    <message>
+      <source>Record</source>
+      <translation>记录</translation>
+    </message>
+    <message>
+      <source>Generated · %1</source>
+      <translation>已生成 · %1</translation>
+    </message>
+    <message>
+      <source>Validated · draft</source>
+      <translation>草稿校验通过</translation>
+    </message>
+    <message>
+      <source>No recorded event journal in this capture</source>
+      <translation>归档中没有历史事件</translation>
+    </message>
   </context>
 </TS>

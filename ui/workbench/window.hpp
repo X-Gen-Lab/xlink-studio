@@ -71,6 +71,8 @@ class MainWindow final : public QMainWindow {
     void bind_chart(Scope* chart);
     QTableView* table_{};
     QTreeWidget* topology_{};
+    QTabWidget* network_tabs_{};
+    QLabel* project_label_{};
     QTreeWidget *network_{}, *device_{}, *fields_{};
     ProjectEditor* editor_{};
     QPlainTextEdit *schema_{}, *console_output_{};

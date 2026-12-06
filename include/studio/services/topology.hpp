@@ -56,6 +56,6 @@ struct NetworkPlan {
     Json path(uint16_t service) const;
     Json snapshot() const;
 };
-Json observed_network(const Path& capture);
+Json observed_network(const Path& capture, std::optional<uint64_t> through_us = {});
 Json compare_networks(const Deployment&, const Deployment&);
 } // namespace studio

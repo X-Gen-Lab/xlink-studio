@@ -133,7 +133,11 @@ void event_capacity(const Deployment& d) {
     auto right = manager.open({DeploymentSnapshot(d), {rx}, 1, 1});
     manager.start(right);
     manager.start(left);
-    auto done = manager.publish(left, 10, sample(70001, 1)).get();
+    auto first = sample(70001, 1);
+#ifdef TEST_BLOCKED_GUI
+    first.period_us = 400000;
+#endif
+    auto done = manager.publish(left, 10, first).get();
     eventually([&] { return manager.inspect(right).received == 13; });
     require(done.driver_accepted == 13 && manager.inspect(left).event_drops == 12 &&
                 manager.inspect(right).event_drops == 12 &&

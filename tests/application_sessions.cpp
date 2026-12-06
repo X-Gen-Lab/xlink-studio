@@ -1,5 +1,6 @@
 #include "../ui/application/sessions.hpp"
 #include <iostream>
+#include <random>
 using namespace studio;
 namespace {
 void require(bool ok, const char* message) {
@@ -18,8 +19,13 @@ template <class F> void denied(F action) {
 int main(int argc, char** argv) {
     if (argc != 2)
         return 1;
-    auto database = std::filesystem::temp_directory_path() /
-                    ("studio-catalog-" + std::to_string(transaction_now()) + ".db");
+    std::random_device random;
+    Path dir;
+    do {
+        dir = std::filesystem::temp_directory_path() /
+              ("studio-catalog-" + std::to_string(random()) + "-" + std::to_string(random()));
+    } while (!std::filesystem::create_directory(dir));
+    auto database = dir / "generation.sqlite";
     try {
         ui::SessionController inputs;
         auto observed = Deployment::example();
@@ -97,11 +103,11 @@ int main(int argc, char** argv) {
         require(one.events.size() == 1 && two.cursor == one.cursor && !two.missed,
                 "independent subscriptions");
         controller.detach(raw);
-        std::filesystem::remove(database);
+        std::filesystem::remove_all(dir);
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
-        std::filesystem::remove(database);
+        std::filesystem::remove_all(dir);
         return 2;
     }
 }

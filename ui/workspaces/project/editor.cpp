@@ -9,6 +9,95 @@ int fieldWidth(const std::string& type) {
            : type == "u32" || type == "i32" ? 4
                                             : 0;
 }
+using Edges = std::multimap<QString, QString>;
+Edges references(const Json& project) {
+    Edges edges;
+    std::map<std::pair<uint16_t, uint16_t>, QString> schemas, nodes;
+    std::map<uint32_t, QString> links, interfaces, flows, channels, calls;
+    auto each = [&](QString path, auto fn) {
+        auto ptr = Json::json_pointer(path.toStdString());
+        if (!project.contains(ptr))
+            return;
+        const auto& items = project.at(ptr);
+        for (size_t i = 0; i < items.size(); ++i)
+            fn(path + "/" + QString::number(i), items.at(i));
+    };
+    auto registerIds = [&](QString path, auto& ids) {
+        each(path, [&](QString p, const Json& j) { ids.emplace(j.at("id").get<uint32_t>(), p); });
+    };
+    auto edge = [&](const QString& from, const auto& ids, const auto& key) {
+        auto target = ids.find(key);
+        if (target != ids.end())
+            edges.emplace(from, target->second);
+    };
+    each("/schemas", [&](QString p, const Json& v) { schemas[{v.at("id"), v.at("version")}] = p; });
+    registerIds("/links", links);
+    registerIds("/interfaces", interfaces);
+    registerIds("/flows", flows);
+    registerIds("/network/channels", channels);
+    registerIds("/network/rpc", calls);
+    each("/interfaces",
+         [&](QString p, const Json& v) { edge(p, links, v.at("link").get<uint32_t>()); });
+    each("/devices", [&](QString device, const Json&) {
+        each(device + "/runtimes", [&](QString runtime, const Json& r) {
+            for (const auto& id : r.value("interfaces", Json::array()))
+                edge(runtime, interfaces, id.get<uint32_t>());
+            each(runtime + "/nodes",
+                 [&](QString p, const Json& n) { nodes[{n.at("domain"), n.at("id")}] = p; });
+        });
+    });
+    auto node = [&](QString from, const Json& address) {
+        if (address.is_array() && address.size() >= 2)
+            edge(from, nodes,
+                 std::pair{address.at(0).get<uint16_t>(), address.at(1).get<uint16_t>()});
+    };
+    auto service = [&](QString p, const Json& v) {
+        for (auto key : {"request_schema", "response_schema"})
+            if (v.contains(key) && v.at(key).is_array())
+                edge(p, schemas, v.at(key).get<std::pair<uint16_t, uint16_t>>());
+        for (auto key : {"source", "target"})
+            if (v.contains(key))
+                node(p, v.at(key));
+        if (v.contains("interface"))
+            edge(p, interfaces, v.at("interface").get<uint32_t>());
+    };
+    each("/flows", [&](QString p, const Json& v) {
+        edge(p, schemas,
+             std::pair{v.at("schema").get<uint16_t>(), v.at("version").get<uint16_t>()});
+        if (project.at("format") == 2) {
+            node(p, v.at("source"));
+            node(p, v.at("destination"));
+        }
+    });
+    each("/services", service);
+    each("/bindings", [&](QString p, const Json& v) {
+        edge(p, flows, v.at("flow").get<uint32_t>());
+        edge(p, interfaces, v.at("interface").get<uint32_t>());
+    });
+    each("/network/channels", [&](QString p, const Json& v) {
+        edge(p, interfaces, v.at("interface").get<uint32_t>());
+        node(p, v.at("a"));
+        node(p, v.at("b"));
+    });
+    each("/network/rpc", [&](QString p, const Json& v) {
+        service(p, v);
+        for (auto key : {"forward", "feedback"})
+            for (auto& c : v.at(key))
+                edge(p, channels, c.get<uint32_t>());
+    });
+    each("/network/groups", [&](QString p, const Json& v) {
+        node(p, v.at("source"));
+        for (auto& n : v.at("subscribers"))
+            node(p, n);
+        for (auto& c : v.at("tree"))
+            edge(p, channels, c.get<uint32_t>());
+    });
+    each("/network/gateways", [&](QString p, const Json& v) {
+        for (auto key : {"upstream", "downstream"})
+            edge(p, calls, v.at(key).get<uint32_t>());
+    });
+    return edges;
+}
 } // namespace
 ProjectEditor::ProjectEditor(QWidget* parent) : QWidget(parent) {
     auto* outer = new QVBoxLayout(this);
@@ -201,6 +290,8 @@ void ProjectEditor::editResource(const QModelIndex& index, const QPoint& pos) {
         return;
     auto& object = draft_.at(pointer);
     QMenu menu;
+    auto* findRefs = menu.addAction(tr("Find references"));
+    auto* go = menu.addAction(tr("Go to referenced definition"));
     auto* create = menu.addAction(tr("Create object…"));
     create->setEnabled(object.is_array());
     auto* edit = menu.addAction(tr("Edit definition…"));
@@ -217,6 +308,33 @@ void ProjectEditor::editResource(const QModelIndex& index, const QPoint& pos) {
     if (!chosen)
         return;
     try {
+        if (chosen == findRefs || chosen == go) {
+            auto graph = references(draft_);
+            QStringList matches;
+            for (const auto& [from, to] : graph) {
+                if (chosen == go && from == path)
+                    matches << to;
+                else if (chosen == findRefs && to == path)
+                    matches << from;
+            }
+            matches.removeDuplicates();
+            if (matches.isEmpty()) {
+                status_->setText(tr("No modelled references for %1").arg(path));
+                return;
+            }
+            bool selected = false;
+            auto dest =
+                QInputDialog::getItem(this, tr("References"), path, matches, 0, false, &selected);
+            if (!selected)
+                return;
+            auto mapped = objects_->match(objects_->index(0, 0), Qt::UserRole, dest, 1,
+                                          Qt::MatchExactly | Qt::MatchRecursive);
+            if (!mapped.isEmpty()) {
+                resources_->setCurrentIndex(mapped.front());
+                resources_->scrollTo(mapped.front());
+            }
+            return;
+        }
         Json candidate = draft_;
         auto& value = candidate.at(pointer);
         bool ok = false;
@@ -249,6 +367,15 @@ void ProjectEditor::editResource(const QModelIndex& index, const QPoint& pos) {
             } catch (const std::exception& e) {
                 QMessageBox::information(this, tr("Removal blocked"),
                                          path + "\n" + QString::fromUtf8(e.what()));
+                return;
+            }
+            QStringList uses;
+            for (const auto& [from, to] : references(draft_))
+                if (to == path)
+                    uses << from;
+            if (!uses.isEmpty()) {
+                uses.removeDuplicates();
+                QMessageBox::information(this, tr("References"), uses.join("\n"));
                 return;
             }
             if (chosen == impact) {

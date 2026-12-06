@@ -12,5 +12,6 @@ class TrafficQuery {
     explicit TrafficQuery(std::string_view expression = {});
     bool matches(const Observation&, const Deployment&) const;
 };
+Json query_archive(const Path&, const TrafficQuery&, uint64_t after, uint32_t limit);
 std::optional<Frame> archive_frame(const Path&, uint64_t record);
 } // namespace studio

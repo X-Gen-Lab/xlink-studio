@@ -1,5 +1,6 @@
 #include "workbench.hpp"
 #include "../theme/theme.hpp"
+#include "icons.hpp"
 #include <QJsonDocument>
 namespace ui {
 namespace {
@@ -58,12 +59,11 @@ Workbench::Workbench(QMainWindow& w, WorkspaceContext& context)
     activity_->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     w.addToolBar(Qt::LeftToolBarArea, activity_);
     areas_ = new QActionGroup(&w);
-    QStyle::StandardPixmap icons[] = {
-        QStyle::SP_DirIcon,   QStyle::SP_DriveNetIcon,           QStyle::SP_ComputerIcon,
-        QStyle::SP_MediaPlay, QStyle::SP_FileDialogContentsView, QStyle::SP_FileDialogDetailedView};
+    activity_->setIconSize(QSize(22, 22));
     for (int i = 0; i < 6; ++i) {
         QString area = areas[i];
-        auto* a = activity_->addAction(w.style()->standardIcon(icons[i]), label(areas[i]));
+        auto* a = activity_->addAction(QIcon(new WorkspaceIcon(static_cast<ToolIcon>(i))),
+                                       label(areas[i]));
         a->setData(area);
         a->setCheckable(true);
         areas_->addAction(a);
@@ -72,8 +72,8 @@ Workbench::Workbench(QMainWindow& w, WorkspaceContext& context)
     auto* spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     activity_->addWidget(spacer);
-    auto* settings = activity_->addAction(w.style()->standardIcon(QStyle::SP_FileDialogListView),
-                                          label("Settings"));
+    auto* settings =
+        activity_->addAction(QIcon(new WorkspaceIcon(ToolIcon::Settings)), label("Settings"));
     auto* container = new QWidget;
     auto* layout = new QVBoxLayout(container);
     layout->setContentsMargins(4, 4, 4, 4);
@@ -285,6 +285,13 @@ void Workbench::locate() {
 void Workbench::project(const studio::Deployment& d) {
     project_ = d.document;
     revision_ = QString::fromStdString(d.revision);
+    inspect(revision_, label("Declared"),
+            label("Devices") + "     " + QString::number(d.devices.size()) + "\n" +
+                label("Interfaces") + "     " + QString::number(d.interfaces.size()) + "\n" +
+                label("Flows") + "     " + QString::number(d.flows.size()) + "\n" +
+                label("Schemas") + "     " + QString::number(d.schemas.size()) + "\n\n" +
+                label("Deployment fingerprint") + "\n" +
+                QString::fromStdString(studio::content_digest(d.document)));
     populate();
 }
 void Workbench::inspect(QString subject, QString evidence, QString detail) {
@@ -319,8 +326,7 @@ void Workbench::preset(int i) {
         first = "traffic";
         break;
     case 2:
-        left = {"network"};
-        right = {"traffic"};
+        left = {"network", "traffic"};
         first = "network";
         break;
     default:

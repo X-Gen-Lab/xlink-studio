@@ -1,4 +1,5 @@
 #include "session_cli.hpp"
+#include "studio/analysis/query.hpp"
 #include "studio/providers.hpp"
 #include "studio/runtime/network.hpp"
 #include "studio/services/lab.hpp"
@@ -65,6 +66,7 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli simulate [--project FILE] [--count N] [--seed N] [--period-us N]
                      [--fault none|duplicate|drop-last|delay|corrupt] [--capture NEW_DIR] [--capture-only] [--summary]
   xlink-cli inspect --can-id ID --data HEX [--project FILE | --raw-only] [--interface-id ID] [--fd]
+  xlink-cli query --session DIR --where EXPRESSION [--after RECORD] [--limit 1..200]
   xlink-cli replay --session DIR [--from-us N] [--summary]
   xlink-cli topology --project FILE [--service N | --compare FILE]
   xlink-cli network-lab --project FILE (--service N | --group N) --data HEX [--authorization REF] [--drop-response] [--capture DIR]
@@ -100,6 +102,15 @@ int main(int argc, char** argv) {
         }
         std::string cmd = argv[1];
         auto args = options(argc, argv);
+        if (cmd == "query") {
+            auto file = args.take("--session");
+            TrafficQuery query(args.take("--where"));
+            auto after = std::stoull(args.take("--after", "0"));
+            auto limit = number(args.take("--limit", "100"));
+            args.done();
+            std::cout << query_archive(file, query, after, limit).dump() << "\n";
+            return 0;
+        }
         if (cmd == "analyze") {
             auto path = args.take("--session");
             args.done();
@@ -180,10 +191,14 @@ int main(int argc, char** argv) {
         if (cmd == "topology") {
             auto capture = args.take("--session");
             if (!capture.empty()) {
+                auto until = args.take("--through-us");
+                std::optional<uint64_t> cursor;
+                if (!until.empty())
+                    cursor = std::stoull(until);
                 args.done();
                 if (!project.empty())
                     throw std::invalid_argument("use the capture-bound deployment");
-                std::cout << observed_network(capture).dump(2) << "\n";
+                std::cout << observed_network(capture, cursor).dump(2) << "\n";
                 return 0;
             }
             auto id = args.take("--service"), candidate = args.take("--compare");

@@ -347,7 +347,7 @@ Json NetworkPlan::snapshot() const {
     return {{"origin", "deployment"}, {"stations", s}, {"channels", c}, {"rpc", r}, {"groups", g},
             {"gateways", edges}};
 }
-Json observed_network(const Path& capture) {
+Json observed_network(const Path& capture, std::optional<uint64_t> through_us) {
     Replay replay(capture);
     const auto& d = replay.deployment();
     if (!d.network)
@@ -361,7 +361,12 @@ Json observed_network(const Path& capture) {
     }
     std::map<std::pair<InterfaceId, uint32_t>, Json> rows;
     uint64_t unmapped{}, local{}, gaps{};
+    bool cutoff = false;
     while (auto frame = replay.next()) {
+        if (through_us && frame->us > *through_us) {
+            cutoff = true;
+            break;
+        }
         if (frame->flags & Gap) {
             gaps += frame->lost;
             continue;
@@ -402,6 +407,8 @@ Json observed_network(const Path& capture) {
             {"capture_session", replay.session_identity()},
             {"deployment_digest", content_digest(d.document)},
             {"channel_activity", observed},
+            {"through_us", through_us ? Json(*through_us) : Json(nullptr)},
+            {"stopped_at_cursor", cutoff},
             {"excluded_local_frames", local},
             {"unmapped", unmapped},
             {"capture_gap_frames", gaps},

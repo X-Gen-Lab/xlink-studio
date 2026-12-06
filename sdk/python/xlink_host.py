@@ -37,6 +37,11 @@ class Host:
             raise RuntimeError(result.stderr.strip())
         return json.loads(result.stdout)
 
+    def query(self, session, expression, after=0, limit=100):
+        return json.loads(subprocess.check_output(
+            [self.executable, "query", "--session", str(session), "--where", expression,
+             "--after", str(after), "--limit", str(limit)], text=True, encoding="utf-8"))
+
     def replay(self, session, from_us=0):
         return self._records("replay","--session",session,"--from-us",from_us)
 
