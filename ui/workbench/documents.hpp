@@ -1,0 +1,32 @@
+#pragma once
+#include <QJsonObject>
+#include <QMap>
+#include <QSplitter>
+#include <QTabWidget>
+#include <functional>
+
+namespace ui {
+class Documents final : public QSplitter {
+    struct Document {
+        QString title;
+        QWidget* widget;
+    };
+    QMap<QString, Document> documents_;
+    QTabWidget* panes_[2];
+    QWidget* parking_;
+    int active_{};
+    int paneOf(QWidget*) const;
+    void park(int pane, int index);
+
+  public:
+    explicit Documents(QWidget* parent = nullptr);
+    void add(QString id, QString title, QWidget* view);
+    void open(const QString& id);
+    void split(Qt::Orientation);
+    void next();
+    QString current() const;
+    QJsonObject layoutState() const;
+    void restore(const QJsonObject&);
+    std::function<void(QString)> selected;
+};
+} // namespace ui

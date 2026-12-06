@@ -1,0 +1,48 @@
+#include "../../workbench/window.hpp"
+#include "default.hpp"
+namespace ui {
+void MainWindow::buildProject() {
+    auto sch = page("schema", tr("部署与 Schema"));
+    schema_ = new QPlainTextEdit;
+    schema_->setLineWrapMode(QPlainTextEdit::NoWrap);
+    sch->addWidget(schema_);
+    sch->addWidget(button("校验并另存工程…", [&] {
+        auto d = Deployment::parse(Json::parse(schema_->toPlainText().toStdString()));
+        Engine valid(d);
+        auto file = QFileDialog::getSaveFileName(this, "另存部署清单", {}, "JSON (*.json)");
+        if (file.isEmpty())
+            return;
+        QSaveFile out(file);
+        auto content = QByteArray::fromStdString(d.document.dump(2));
+        if (!out.open(QIODevice::WriteOnly) || out.write(content) != content.size() ||
+            !out.commit())
+            throw std::runtime_error("保存失败");
+        status_->setText("部署已校验并保存");
+    }));
+    sch->addWidget(button("导出上游 IDL…", [&] {
+        auto d = Deployment::parse(Json::parse(schema_->toPlainText().toStdString()));
+        QStringList flows;
+        for (auto& f : d.flows)
+            flows << QString::number(f.id);
+        if (flows.isEmpty())
+            throw std::invalid_argument("缺少 Flow");
+        bool ok = false;
+        auto id = QInputDialog::getItem(this, "导出上游 IDL", "Flow", flows, 0, false, &ok);
+        if (!ok)
+            return;
+        auto name = QInputDialog::getText(this, "导出上游 IDL", "类型名称", QLineEdit::Normal,
+                                          "Velocity", &ok);
+        if (!ok)
+            return;
+        auto doc = upstream_idl(d, id.toUInt(), name.toStdString());
+        auto file = QFileDialog::getSaveFileName(this, "保存 IDL", {}, "JSON (*.json)");
+        if (file.isEmpty())
+            return;
+        QSaveFile out(file);
+        auto bytes = QByteArray::fromStdString(doc.dump(2));
+        if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit())
+            throw std::runtime_error("写入 IDL 失败");
+    }));
+}
+
+} // namespace ui
