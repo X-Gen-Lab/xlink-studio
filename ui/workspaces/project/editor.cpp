@@ -3,7 +3,7 @@ namespace ui {
 using namespace studio;
 namespace {
 constexpr const char* keys[] = {"name", "type", "offset", "unit", "scale"};
-int width(const std::string& type) {
+int fieldWidth(const std::string& type) {
     return type == "u8"                     ? 1
            : type == "u16" || type == "i16" ? 2
            : type == "u32" || type == "i32" ? 4
@@ -98,7 +98,7 @@ ProjectEditor::ProjectEditor(QWidget* parent) : QWidget(parent) {
             for (auto& f : s.at("fields")) {
                 if (f.at("name") == name.toStdString())
                     throw std::invalid_argument("Duplicate field");
-                next = std::max(next, f.at("offset").get<int>() + width(f.at("type")));
+                next = std::max(next, f.at("offset").get<int>() + fieldWidth(f.at("type")));
             }
             if (next >= 4096)
                 throw std::invalid_argument("Schema capacity exceeded");
@@ -181,7 +181,7 @@ void ProjectEditor::reflect() {
             for (auto& f : s.fields)
                 bytes << QString("%1 … %2    %3    %4")
                              .arg(f.offset)
-                             .arg(f.offset + width(f.type) - 1)
+                             .arg(f.offset + fieldWidth(f.type) - 1)
                              .arg(QString::fromStdString(f.name), QString::fromStdString(f.type));
             bytes.prepend(tr("%1 bytes · little endian").arg(s.size));
         }
