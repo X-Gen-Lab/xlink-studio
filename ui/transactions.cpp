@@ -52,8 +52,6 @@ void TransactionTableModel::replace(const std::vector<TransactionSnapshot>& inco
         endResetModel();
     }
 }
-TransactionPresenter::TransactionPresenter(OpenPort open)
-    : manager_(std::move(open), make_provider_wait) {}
 void TransactionPresenter::open(const Deployment& d, uint32_t service, const std::string& source,
                                 const std::string& proof, const Path& store) {
     const auto& r = d.service(service);
@@ -61,55 +59,45 @@ void TransactionPresenter::open(const Deployment& d, uint32_t service, const std
         throw std::invalid_argument("需要接口名称和链路隔离依据");
     PortConfig port{source, d.ingress(r.interface), PortMode::Participant,
                     NodeIdentity::from(r.source)};
-    TransactionActivation activation{store.empty() ? default_generation_store() : store, proof};
-    auto id = manager_.open({DeploymentSnapshot(d), {port}, 32, 1024, std::move(activation)});
-    try {
-        manager_.start(id);
-    } catch (...) {
-        manager_.close(id);
-        throw;
-    }
-    session_ = id;
+    session_ = sessions_->attach(d, port, proof, store);
     cursor_ = 0;
 }
 std::vector<TransactionSnapshot> TransactionPresenter::stop() {
     if (!session_)
         return {};
     auto id = *session_;
-    manager_.stop(id);
-    auto rows = manager_.transactions(id);
-    manager_.close(id);
+    auto rows = sessions_->detach(id);
     session_.reset();
     return rows;
 }
 OperationId TransactionPresenter::submit(const Deployment& d, uint32_t id, const Json& fields,
                                          uint32_t timeout, std::string key) {
     auto payload = encode_fields(d.schema(d.service(id).request_schema), fields);
-    return manager_.submitTransaction(session_.value(), id, std::move(payload),
-                                      transaction_now() + timeout, std::move(key));
+    return sessions_->host().submitTransaction(session_.value(), id, std::move(payload),
+                                               transaction_now() + timeout, std::move(key));
 }
 void TransactionPresenter::cancel(OperationId op) {
-    manager_.cancelTransaction(session_.value(), op);
+    sessions_->host().cancelTransaction(session_.value(), op);
 }
 void TransactionPresenter::forget(OperationId op) {
-    manager_.forgetTransaction(session_.value(), op);
+    sessions_->host().forgetTransaction(session_.value(), op);
 }
 std::optional<std::vector<TransactionSnapshot>> TransactionPresenter::updates() {
     auto id = session_.value();
-    auto info = manager_.inspect(id);
+    auto info = sessions_->host().inspect(id);
     if (!info.error.empty())
         throw std::runtime_error(info.error);
     // The selected operation retains its feedback anchor independently of the display event queue.
-    manager_.takeEvents(id, 1024);
-    auto changes = manager_.transactionChanges(id, cursor_);
+    auto changes = sessions_->host().transactionChanges(id, cursor_);
     if (changes.cursor == cursor_)
         return {};
-    auto rows = manager_.transactions(id);
+    auto rows = sessions_->host().transactions(id);
     cursor_ = changes.cursor;
     return rows;
 }
-TransactionWorkspace::TransactionWorkspace(const Deployment& deployment, OpenPort open, Path store)
-    : presenter_(std::move(open)), deployment_(deployment), store_(std::move(store)) {
+TransactionWorkspace::TransactionWorkspace(const Deployment& deployment,
+                                           std::shared_ptr<SessionController> sessions, Path store)
+    : presenter_(std::move(sessions)), deployment_(deployment), store_(std::move(store)) {
     auto* box = new QVBoxLayout(this);
     auto* form = new QFormLayout;
     box->addLayout(form);

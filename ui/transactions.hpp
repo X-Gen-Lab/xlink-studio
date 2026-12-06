@@ -1,5 +1,5 @@
 #pragma once
-#include "studio/runtime/session.hpp"
+#include "application/sessions.hpp"
 #include <QAbstractTableModel>
 #include <QWidget>
 class QComboBox;
@@ -23,12 +23,13 @@ class TransactionTableModel final : public QAbstractTableModel {
     const studio::Json* row(int) const;
 };
 class TransactionPresenter {
-    studio::SessionManager manager_;
+    std::shared_ptr<SessionController> sessions_;
     std::optional<studio::SessionId> session_;
     uint64_t cursor_{};
 
   public:
-    explicit TransactionPresenter(studio::OpenPort);
+    explicit TransactionPresenter(std::shared_ptr<SessionController> sessions)
+        : sessions_(std::move(sessions)) {}
     bool connected() const {
         return session_.has_value();
     }
@@ -59,8 +60,7 @@ class TransactionWorkspace final : public QWidget {
     void controls();
 
   public:
-    explicit TransactionWorkspace(const studio::Deployment&,
-                                  studio::OpenPort = studio::open_transport_port,
+    explicit TransactionWorkspace(const studio::Deployment&, std::shared_ptr<SessionController>,
                                   studio::Path store = {});
     void projectChanged();
 };

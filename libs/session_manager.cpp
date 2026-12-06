@@ -422,6 +422,31 @@ class Runtime {
             config_.command_capacity > 1024 || !config_.event_capacity ||
             config_.event_capacity > 65536)
             throw std::invalid_argument("invalid session capacity");
+        if (config_.raw) {
+            const auto& grant = *config_.raw;
+            const auto& deploy = config_.deployment.get();
+            auto port = std::find_if(config_.ports.begin(), config_.ports.end(), [&](auto& p) {
+                return p.ingress.interface == grant.interface && p.local_node == grant.node &&
+                       p.mode == PortMode::Participant;
+            });
+            if (port == config_.ports.end() || grant.can > 0x1fffffff)
+                throw std::invalid_argument("invalid raw grant");
+            for (const auto& b : deploy.bindings)
+                if (b.interface == grant.interface &&
+                    (b.can == grant.can ||
+                     (b.mode == "compact" && ((b.can ^ grant.can) & 0x03ffffffU) == 0)) &&
+                    (b.can != grant.can || b.mode != "compact" ||
+                     NodeIdentity::from(deploy.flow(b.flow).source) != grant.node || grant.fd))
+                    throw std::invalid_argument("raw CAN ID belongs to another protocol binding");
+            for (const auto& service : deploy.services)
+                if (service.interface == grant.interface &&
+                    (service.forward_can == grant.can || service.feedback_can == grant.can))
+                    throw std::invalid_argument("raw CAN ID belongs to a reliable service");
+            if (deploy.network)
+                for (auto& [_, c] : deploy.network->channels)
+                    if (c.interface == grant.interface && (c.ab == grant.can || c.ba == grant.can))
+                        throw std::invalid_argument("raw CAN ID belongs to a network binding");
+        }
         std::set<InterfaceId> interfaces;
         std::set<std::string> sources;
         for (auto& p : config_.ports) {
@@ -538,6 +563,32 @@ class Runtime {
         wait_->notify();
         lock.unlock();
         return result.get();
+    }
+    SubmitResult raw(InterfaceId iface, Frame frame, MonoTime deadline) {
+        return invoke([&, frame] {
+            auto& grant = config_.raw;
+            if (!grant || grant->interface != iface || grant->can != frame.can ||
+                grant->fd != bool(frame.flags & FD) || frame.media.index() ||
+                frame.flags != uint16_t(Extended | (grant->fd ? FD : 0)) ||
+                frame.size > (grant->fd ? 64 : 8) || dlc_for_size(frame.size) != frame.dlc ||
+                (frame.size > 8 && frame.size != 12 && frame.size != 16 && frame.size != 20 &&
+                 frame.size != 24 && frame.size != 32 && frame.size != 48 && frame.size != 64))
+                throw std::invalid_argument("frame outside participant grant");
+            for (const auto& b : config_.deployment.get().bindings)
+                if (b.interface == iface && b.can == frame.can && frame.size != 8)
+                    throw std::invalid_argument("Compact frame requires eight bytes");
+            if (tickets_.serial == UINT64_MAX)
+                throw std::overflow_error("TX ticket exhausted");
+            TxTicket t{tickets_.generation, ++tickets_.serial};
+            auto now = steady_us();
+            if (deadline <= now)
+                return SubmitResult{t, SubmitStatus::Expired};
+            auto result = ports_.at(iface).resource->port->submit(frame, t, now, deadline);
+            if (result.ticket != t)
+                throw std::runtime_error("driver ticket mismatch");
+            event(FrameHandoff{t, iface, frame.can, now, result.status, false, false});
+            return result;
+        });
     }
     Json networkSnapshot() {
         return invoke(
@@ -753,6 +804,10 @@ void SessionManager::close(SessionId id) {
     impl_->get(id)->stop();
     std::lock_guard lock(impl_->mutex);
     impl_->sessions.erase(id);
+}
+SubmitResult SessionManager::submitRaw(SessionId id, InterfaceId iface, Frame frame,
+                                       MonoTime deadline) {
+    return impl_->get(id)->raw(iface, std::move(frame), deadline);
 }
 SessionSnapshot SessionManager::inspect(SessionId id) const {
     return impl_->get(id)->inspect();

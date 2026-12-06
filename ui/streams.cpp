@@ -9,23 +9,15 @@ void StreamPresenter::open(const Deployment& d, uint32_t id, bool receiver, cons
     auto& s = d.service(id);
     PortConfig port{name, d.ingress(s.interface), PortMode::Participant,
                     NodeIdentity::from(receiver ? s.target : s.source)};
-    TransactionActivation a{store.empty() ? default_generation_store() : store, isolation};
-    auto session = manager_.open({DeploymentSnapshot(d), {port}, 32, 1024, std::move(a)});
-    try {
-        manager_.start(session);
-    } catch (...) {
-        manager_.close(session);
-        throw;
-    }
-    session_ = session;
+    session_ = sessions_->attach(d, port, isolation, store);
 }
 void StreamPresenter::start(uint32_t service, TransferRequest r) {
     if (pending())
         throw std::runtime_error("transfer setup in progress");
-    pending_ = std::async(std::launch::async,
-                          [this, session = session_, service, r = std::move(r)]() mutable {
-                              return manager_.startTransfer(session, service, std::move(r));
-                          });
+    pending_ = std::async(
+        std::launch::async, [this, session = session_, service, r = std::move(r)]() mutable {
+            return sessions_->host().startTransfer(session, service, std::move(r));
+        });
 }
 void StreamPresenter::poll() {
     if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
@@ -34,14 +26,13 @@ void StreamPresenter::poll() {
         closing_.get();
 }
 TransferSnapshot StreamPresenter::snapshot() {
-    manager_.takeEvents(session_, 1024);
-    return manager_.transfer(session_, transfer_);
+    return sessions_->host().transfer(session_, transfer_);
 }
 void StreamPresenter::pause(bool p) {
-    manager_.pauseTransfer(session_, transfer_, p);
+    sessions_->host().pauseTransfer(session_, transfer_, p);
 }
 void StreamPresenter::cancel() {
-    manager_.cancelTransfer(session_, transfer_);
+    sessions_->host().cancelTransfer(session_, transfer_);
 }
 void StreamPresenter::close() {
     if (!session_)
@@ -52,7 +43,7 @@ void StreamPresenter::close() {
         std::async(std::launch::async, [this, session, pending = std::move(pending_)]() mutable {
             if (pending.valid())
                 pending.wait();
-            manager_.close(session);
+            sessions_->detach(session);
         });
 }
 namespace {
@@ -60,8 +51,9 @@ Path filePath(QLineEdit* e) {
     return std::filesystem::u8path(e->text().trimmed().toStdString());
 }
 } // namespace
-StreamWorkspace::StreamWorkspace(const Deployment& d, OpenPort open, Path store)
-    : deployment_(d), presenter_(std::move(open)), store_(std::move(store)) {
+StreamWorkspace::StreamWorkspace(const Deployment& d, std::shared_ptr<SessionController> sessions,
+                                 Path store)
+    : deployment_(d), presenter_(std::move(sessions)), store_(std::move(store)) {
     auto* box = new QVBoxLayout(this);
     auto* form = new QFormLayout;
     box->addLayout(form);

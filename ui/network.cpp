@@ -27,6 +27,14 @@ NetworkInspector::NetworkInspector(QWidget* parent) : QWidget(parent) {
     auto split = new QSplitter;
     scene_ = new QGraphicsScene(this);
     view_ = new QGraphicsView(scene_);
+    connect(scene_, &QGraphicsScene::selectionChanged, this, [this] {
+        auto selected = scene_->selectedItems();
+        if (selected.size() != 1 || !selectNode)
+            return;
+        auto* item = selected.front();
+        selectNode({uint16_t(item->data(0).toUInt()), uint16_t(item->data(1).toUInt()),
+                    item->data(2).toULongLong()});
+    });
     view_->setRenderHint(QPainter::Antialiasing);
     view_->setDragMode(QGraphicsView::ScrollHandDrag);
     split->addWidget(view_);
@@ -151,14 +159,31 @@ void NetworkInspector::select() {
         auto& s = plan_->stations.at(id);
         auto box = scene_->addRect(-53, -24, 106, 48, QPen(fg), QBrush(bg));
         box->setPos(pos);
+        box->setData(0, id.first);
+        box->setData(1, id.second);
+        box->setData(2, QVariant::fromValue(qulonglong(s.generation)));
+        box->setFlag(QGraphicsItem::ItemIsSelectable);
         auto label = scene_->addSimpleText(QString::fromStdString(s.device) + "\n" + name(id));
         label->setBrush(fg);
+        label->setAcceptedMouseButtons(Qt::NoButton);
         label->setPos(
             pos - QPointF(label->boundingRect().width() / 2, label->boundingRect().height() / 2));
         box->setToolTip(tr("声明代次 %1").arg(s.generation));
     }
     scene_->setSceneRect(scene_->itemsBoundingRect().adjusted(-12, -12, 12, 12));
     fit();
+}
+void NetworkInspector::highlight(NodeIdentity node) {
+    QSignalBlocker block(scene_);
+    scene_->clearSelection();
+    for (auto* item : scene_->items())
+        if (item->flags().testFlag(QGraphicsItem::ItemIsSelectable) &&
+            item->data(0).toUInt() == node.domain && item->data(1).toUInt() == node.node &&
+            item->data(2).toULongLong() == node.generation) {
+            item->setSelected(true);
+            view_->ensureVisible(item);
+            return;
+        }
 }
 void NetworkInspector::fit() {
     if (!scene_->items().empty())

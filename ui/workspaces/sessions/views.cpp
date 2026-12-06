@@ -6,16 +6,16 @@ void MainWindow::buildSessions() {
     rep->addWidget(button("打开会话目录…", [&] { open_replay(); }));
     rate_ = new QComboBox;
     rate_->addItems({"1×", "2×", "4×", "8×"});
-    connect(rate_, &QComboBox::currentIndexChanged, this, [&](int i) { runner_.speed = 1u << i; });
+    connect(rate_, &QComboBox::currentIndexChanged, this, [&](int i) { runner_->speed = 1u << i; });
     rep->addWidget(rate_);
     rep->addWidget(button("暂停 / 继续", [&] {
         if (source_ == "replay")
-            runner_.paused = !runner_.paused.load();
+            runner_->paused = !runner_->paused.load();
     }));
     rep->addWidget(button("单步", [&] {
         if (source_ == "replay") {
-            runner_.paused = true;
-            ++runner_.steps;
+            runner_->paused = true;
+            ++runner_->steps;
         }
     }));
     seek_ = new QSpinBox;
@@ -28,7 +28,10 @@ void MainWindow::buildSessions() {
             launch("replay", r.deployment(), {}, uint64_t(seek_->value()) * 1000);
         }
     }));
-    rep->addStretch();
+    session_list_ =
+        tree({tr("Session"), tr("Mode"), tr("Source"), tr("State"), tr("Received"), tr("Dropped")});
+    session_list_->setObjectName("sessionCatalog");
+    rep->addWidget(session_list_);
 }
 
 } // namespace ui

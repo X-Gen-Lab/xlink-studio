@@ -21,5 +21,7 @@ class NetworkInspector final : public QWidget {
   public:
     explicit NetworkInspector(QWidget* parent = nullptr);
     void setProject(const Deployment&);
+    std::function<void(studio::NodeIdentity)> selectNode;
+    void highlight(studio::NodeIdentity);
 };
 } // namespace ui

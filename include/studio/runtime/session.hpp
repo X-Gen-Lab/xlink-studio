@@ -12,12 +12,19 @@ struct NetworkActivation {
     std::map<uint16_t, BusinessHandler> handlers;
     ProxyAdmission authorize;
 };
+struct RawGrant {
+    InterfaceId interface{};
+    NodeIdentity node;
+    uint32_t can{};
+    bool fd{};
+};
 struct SessionConfig {
     DeploymentSnapshot deployment;
     std::vector<PortConfig> ports;
     size_t command_capacity{32}, event_capacity{1024};
     std::optional<TransactionActivation> transactions;
     std::optional<NetworkActivation> routing;
+    std::optional<RawGrant> raw;
 };
 struct SessionSnapshot {
     SessionId id{};
@@ -81,6 +88,7 @@ class SessionManager {
     void cancelTransfer(SessionId, uint64_t transfer);
     void grantTransfer(SessionId, uint64_t transfer, uint32_t absolute_limit);
     void retirePeer(SessionId, NodeIdentity previous, uint64_t verified_generation);
+    SubmitResult submitRaw(SessionId, InterfaceId, Frame, MonoTime deadline);
     SessionSnapshot inspect(SessionId) const;
     std::vector<RuntimeEvent> takeEvents(SessionId, size_t limit);
     void stop(SessionId);

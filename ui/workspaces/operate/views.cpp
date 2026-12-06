@@ -29,31 +29,35 @@ void MainWindow::buildConsole() {
         Engine e(project_);
         console_output_->setPlainText(qs(e.ingest(makeframe()).json().dump(2)));
     }));
-#if defined(STUDIO_SOCKETCAN) || defined(STUDIO_QT_IO)
-    console->addWidget(button("向指定接口发送一帧…", [=, this] {
+    raw_send_ = button(tr("Send on authorized connection…"), [this, makeframe] {
+        if (!raw_session_)
+            throw std::runtime_error("No active raw grant");
         auto f = makeframe();
-        bool ok = false;
-        auto iface =
-            QInputDialog::getText(this, "Participant", "目标 CAN 接口", QLineEdit::Normal, "", &ok);
-        if (!ok || iface.isEmpty())
-            return;
         if (QMessageBox::question(
-                this, "确认发送", iface + "   ID " + can_->text() + "   " + data_->text(),
-                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes) {
-            auto result = submit_one(iface.toStdString(), f);
-            console_output_->setPlainText(qs(result));
-        }
-    }));
-#endif
+                this, tr("Send frame"),
+                connection_->text() + "   " + can_->text() + "   " + data_->text(),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+            return;
+        auto result = sessions_->host().submitRaw(raw_session_, raw_interface_, f,
+                                                  transaction_now() + 100000);
+        console_output_->setPlainText(
+            result.status == SubmitStatus::DriverAccepted ? tr("Driver accepted")
+            : result.status == SubmitStatus::Busy         ? tr("Driver busy")
+                                                          : tr("Frame not accepted"));
+    });
+    raw_send_->setEnabled(false);
+    console->addWidget(raw_send_);
+    console->addWidget(button(tr("Connection manager…"), [this] { connectionDialog(); }));
+
     console_output_ = new QPlainTextEdit;
     console_output_->setReadOnly(true);
     console->addWidget(console_output_);
 }
 
 void MainWindow::buildServices() {
-    transactions_ = new TransactionWorkspace(project_);
+    transactions_ = new TransactionWorkspace(project_, sessions_);
     page("transactions", tr("Transactions · 事务"))->addWidget(transactions_);
-    streams_ = new StreamWorkspace(project_);
+    streams_ = new StreamWorkspace(project_, sessions_);
     page("streams", tr("Streams · 对象传输"))->addWidget(streams_);
 }
 

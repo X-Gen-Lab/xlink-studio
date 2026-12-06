@@ -36,8 +36,8 @@ QDockWidget* Workbench::dock(QString key, QString title, Qt::DockWidgetArea area
     window_.addDockWidget(area, pane);
     return pane;
 }
-Workbench::Workbench(QMainWindow& w)
-    : window_(w), settings_("X-Gen-Lab", "XLink Studio"), commands(&w) {
+Workbench::Workbench(QMainWindow& w, WorkspaceContext& context)
+    : window_(w), context_(context), settings_("X-Gen-Lab", "XLink Studio"), commands(&w) {
     applyTheme(settings_.value("appearance/dark", true).toBool());
     docs_ = new Documents(&w);
     w.setCentralWidget(docs_);
@@ -100,12 +100,23 @@ Workbench::Workbench(QMainWindow& w)
     });
     QObject::connect(tree_, &QTreeView::activated, &w,
                      [this](QModelIndex i) { open(i.data(Qt::UserRole + 1).toString()); });
-    QObject::connect(tree_->selectionModel(), &QItemSelectionModel::currentChanged, &w,
-                     [this](auto i, auto) {
-                         auto detail = i.data(Qt::UserRole + 2).toString();
-                         if (!detail.isEmpty())
-                             inspect(i.data().toString(), label("Declared"), detail);
-                     });
+    QObject::connect(
+        tree_->selectionModel(), &QItemSelectionModel::currentChanged, &w, [this](auto i, auto) {
+            auto detail = i.data(Qt::UserRole + 2).toString();
+            auto node = i.data(Qt::UserRole + 4).toList();
+            auto path = i.data(Qt::UserRole + 3).toString();
+            if (!path.isEmpty()) {
+                std::optional<studio::NodeIdentity> id;
+                if (node.size() == 3)
+                    id = studio::NodeIdentity{uint16_t(node[0].toUInt()),
+                                              uint16_t(node[1].toUInt()), node[2].toULongLong()};
+                context_.select(id ? "node" : "project", path, id);
+            }
+
+            if (!detail.isEmpty())
+                inspect(i.data().toString(), label("Declared"), detail);
+        });
+    QObject::connect(&context_, &WorkspaceContext::selectionChanged, &w, [this] { locate(); });
     docs_->selected = [this](QString id) {
         if (auto e = entry(id); e && !restoring_ && active_ != e->area)
             activate(e->area, false);
@@ -213,6 +224,17 @@ void Workbench::populate() {
                         }
                 auto* row = new QStandardItem(name);
                 parent->appendRow(row);
+                row->setData(path, Qt::UserRole + 3);
+                if (value.is_object() && value.contains("domain") && value.contains("generation") &&
+                    value.contains("id")) {
+                    row->setData(
+                        QVariantList{value.at("domain").template get<unsigned>(),
+                                     value.at("id").template get<unsigned>(),
+                                     QVariant::fromValue(qulonglong(
+                                         value.at("generation").template get<uint64_t>()))},
+                        Qt::UserRole + 4);
+                }
+
                 row->setData(active_ == "Project" ? "schema" : "network", Qt::UserRole + 1);
                 row->setData(revision_ + "  " + path + "\n\n" +
                                  QString::fromStdString(value.dump(2)),
@@ -231,6 +253,24 @@ void Workbench::populate() {
         }
     }
     tree_->expandToDepth(0);
+}
+Workbench::~Workbench() {
+    docs_->selected = {};
+}
+void Workbench::locate() {
+    auto& ref = context_.selection();
+    if (!ref || !ref->node)
+        return;
+    auto node = *ref->node;
+    auto values = QVariantList{uint(node.domain), uint(node.node),
+                               QVariant::fromValue(qulonglong(node.generation))};
+    auto matches = filtered_->match(filtered_->index(0, 0), Qt::UserRole + 4, values, 1,
+                                    Qt::MatchExactly | Qt::MatchRecursive);
+    if (!matches.isEmpty()) {
+        QSignalBlocker guard(tree_->selectionModel());
+        tree_->setCurrentIndex(matches.front());
+        tree_->scrollTo(matches.front());
+    }
 }
 void Workbench::project(const studio::Deployment& d) {
     project_ = d.document;

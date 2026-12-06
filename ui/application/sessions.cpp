@@ -1,0 +1,176 @@
+#include "sessions.hpp"
+namespace ui {
+using namespace studio;
+namespace {
+std::string stateName(SessionState s) {
+    switch (s) {
+    case SessionState::Open:
+        return "Open";
+    case SessionState::Starting:
+        return "Starting";
+    case SessionState::Running:
+        return "Running";
+    case SessionState::Stopping:
+        return "Stopping";
+    case SessionState::Closed:
+        return "Closed";
+    case SessionState::Faulted:
+        return "Faulted";
+    }
+    return "Unknown";
+}
+} // namespace
+std::string SessionController::key(SessionId id) {
+    return "participant/" + std::to_string(id);
+}
+void SessionController::remember(SessionNotice row) {
+    if (terminal_.size() == 128)
+        terminal_.pop_front();
+    terminal_.push_back(std::move(row));
+}
+SessionId SessionController::attach(const Deployment& d, const PortConfig& port,
+                                    const std::string& proof, const Path& store) {
+    if (port.mode != PortMode::Participant || !port.local_node || port.source.empty() ||
+        proof.empty())
+        throw std::invalid_argument(
+            "Participant requires a port, node identity and isolation evidence");
+    auto digest = content_digest(d.document);
+    auto database = std::filesystem::absolute(store.empty() ? default_generation_store() : store)
+                        .lexically_normal();
+    std::lock_guard lock(guard_);
+    for (auto& [id, a] : active_)
+        if (!a.raw && a.port.source == port.source && a.port.ingress == port.ingress &&
+            a.port.local_node == port.local_node && a.digest == digest && a.proof == proof &&
+            a.store == database && host_.inspect(id).state == SessionState::Running) {
+            ++a.users;
+            return id;
+        }
+    auto id = host_.open(
+        {DeploymentSnapshot(d), {port}, 32, 1024, TransactionActivation{database, proof}});
+    try {
+        host_.start(id);
+        active_.emplace(id, Active{port, digest, proof, database});
+    } catch (const std::exception& e) {
+        remember({key(id), "Participant", digest, port.source, "Faulted", e.what()});
+        host_.close(id);
+        throw;
+    }
+    return id;
+}
+SessionId SessionController::attachRaw(const Deployment& d, const PortConfig& port,
+                                       RawGrant grant) {
+    std::lock_guard lock(guard_);
+    SessionConfig cfg{DeploymentSnapshot(d), {port}};
+    cfg.raw = grant;
+    auto digest = content_digest(d.document);
+    auto id = host_.open(std::move(cfg));
+    try {
+        host_.start(id);
+        active_.emplace(id, Active{port, digest, {}, {}, grant});
+    } catch (const std::exception& e) {
+        remember({key(id), "Participant", digest, port.source, "Faulted", e.what()});
+        host_.close(id);
+        throw;
+    }
+    return id;
+}
+std::vector<TransactionSnapshot> SessionController::detach(SessionId id) {
+    std::unique_lock lock(guard_);
+    auto it = active_.find(id);
+    if (it == active_.end())
+        return {};
+    if (--it->second.users)
+        return host_.transactions(id);
+    auto a = std::move(it->second);
+    active_.erase(it);
+    lock.unlock();
+    host_.stop(id);
+    auto result = host_.transactions(id);
+    auto s = host_.inspect(id);
+    host_.close(id);
+    lock.lock();
+    remember({key(id), "Participant", a.digest, a.port.source, stateName(s.state), s.error,
+              s.received, s.event_drops});
+    return result;
+}
+EventBatch SessionController::events(SessionId id, uint64_t after, size_t limit) {
+    std::lock_guard lock(guard_);
+    auto& a = active_.at(id);
+    EventBatch batch;
+    batch.missed = a.first > after ? a.first - after : 0;
+    batch.cursor = std::max(a.first, std::min(after, a.next));
+    while (batch.cursor < a.next && batch.events.size() < limit)
+        batch.events.push_back(a.events[batch.cursor++ - a.first]);
+    return batch;
+}
+std::pair<std::string, std::shared_ptr<Runner>>
+SessionController::startInput(const Deployment& d, std::string source, Path replay, Path capture,
+                              Simulation sim, uint64_t seek, IngressIdentity ingress) {
+    auto w = std::make_shared<Runner>();
+    std::lock_guard lock(guard_);
+    if (inputs_.size() >= 16)
+        throw std::runtime_error("Input session limit reached");
+    auto mode = source == "virtual" ? "Simulator" : source == "replay" ? "Replay" : "Observer";
+    auto id = "input/" + std::to_string(++serial_);
+    if (source == "replay" && !capture.empty())
+        throw std::invalid_argument("Replay is read-only");
+    w->start(d, source, replay, capture, sim, seek, ingress);
+    inputs_.push_back({{id,
+                        mode,
+                        content_digest(d.document),
+                        source == "replay" ? replay.string() : source,
+                        "Running",
+                        {}},
+                       w});
+    return {id, w};
+}
+void SessionController::poll() {
+    std::unique_lock lock(guard_, std::try_to_lock);
+    if (!lock.owns_lock())
+        return;
+    for (auto& [id, a] : active_)
+        for (auto& event : host_.takeEvents(id, 256)) {
+            if (a.events.size() == 1024) {
+                a.events.pop_front();
+                ++a.first;
+            }
+            a.events.push_back(std::move(event));
+            ++a.next;
+        }
+    for (auto i = inputs_.begin(); i != inputs_.end();) {
+        auto& r = i->row;
+        r.received = i->worker->seen;
+        r.dropped = i->worker->omitted;
+        if (i->worker->running) {
+            ++i;
+            continue;
+        }
+        r.state = i->worker->failed ? "Faulted" : "Closed";
+        r.detail = i->worker->result();
+        remember(r);
+        i = inputs_.erase(i);
+    }
+}
+std::vector<SessionNotice> SessionController::catalog() const {
+    std::lock_guard lock(guard_);
+    std::vector<SessionNotice> rows(terminal_.begin(), terminal_.end());
+    for (auto& item : inputs_)
+        rows.push_back(item.row);
+    for (auto& [id, a] : active_) {
+        auto s = host_.inspect(id);
+        rows.push_back({key(id), "Participant", a.digest, a.port.source, stateName(s.state),
+                        s.error, s.received, s.event_drops});
+    }
+    return rows;
+}
+void SessionController::stopInputs() {
+    std::lock_guard lock(guard_);
+    for (auto& i : inputs_)
+        i.worker->requestStop();
+}
+bool SessionController::inputsRunning() const {
+    std::lock_guard lock(guard_);
+    return std::any_of(inputs_.begin(), inputs_.end(),
+                       [](auto& i) { return i.worker->running.load(); });
+}
+} // namespace ui

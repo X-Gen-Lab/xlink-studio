@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include "../application/connection.hpp"
 #include "window.hpp"
 namespace ui {
 void MainWindow::clear_charts() {
@@ -37,6 +38,7 @@ QVBoxLayout* MainWindow::page(QString id, QString title) {
     return box;
 }
 void MainWindow::projection(const Deployment& d) {
+    context_.bind(qs(content_digest(d.document)), qs(current_input_));
     workbench_.project(d);
     network_inspector_->setProject(d);
     network_->clear();
@@ -89,11 +91,12 @@ void MainWindow::projection(const Deployment& d) {
     for (int i = 0; i < network_->columnCount(); i++)
         network_->resizeColumnToContents(i);
 }
-void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64_t seek) {
+void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64_t seek,
+                        std::optional<InterfaceId> binding) {
     IngressIdentity ingress;
     if (source != "virtual" && source != "replay" && !d.legacy_input) {
-        auto id = d.interfaces.front().id;
-        if (d.interfaces.size() > 1) {
+        auto id = binding.value_or(d.interfaces.front().id);
+        if (!binding && d.interfaces.size() > 1) {
             QStringList choices;
             for (auto& iface : d.interfaces)
                 choices << QString("%1 / %2").arg(iface.id).arg(qs(d.link(iface.id).name));
@@ -106,7 +109,9 @@ void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64
         }
         ingress = d.ingress(id);
     }
-    runner_.clear();
+    releaseRaw();
+    setInputMode(false);
+    runner_->requestStop();
     traffic_.clear();
     fields_->clear();
     bytes_->clear();
@@ -117,7 +122,9 @@ void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64
     connection_->setText(qs(source + "  /  " + d.link_label()));
     status_->setText("运行中");
     auto dest = source == "replay" ? Path{} : capture_;
-    runner_.start(d, source, replay_, dest, sim, seek, ingress);
+    std::tie(current_input_, runner_) =
+        sessions_->startInput(d, source, replay_, dest, sim, seek, ingress);
+    context_.bind(qs(content_digest(d.document)), qs(current_input_));
     if (source != "replay")
         capture_.clear();
 }
@@ -158,6 +165,14 @@ void MainWindow::select(int row) {
         return;
     auto& o = traffic_.at(row);
     selected_ = o.json();
+    std::optional<NodeIdentity> node;
+    if (o.detail.contains("domain") && o.detail.contains("source_node") &&
+        o.detail.contains("source_generation"))
+        node = NodeIdentity{o.detail.at("domain").get<uint16_t>(),
+                            o.detail.at("source_node").get<uint16_t>(),
+                            o.detail.at("source_generation").get<uint64_t>()};
+    context_.select("record", QString::number(o.raw.id), node, RecordRef{o.raw.id, o.raw.ingress});
+    context_.seek(o.raw.us);
     workbench_.inspect(tr("Record %1").arg(o.raw.id), tr("Observed"), qs(selected_.dump(2)));
     fields_->clear();
     show_bytes(o.raw.id);
@@ -187,9 +202,31 @@ void MainWindow::select(int row) {
     }
 }
 void MainWindow::drain() {
+    sessions_->poll();
+    if (session_list_->isVisible()) {
+        auto rows = sessions_->catalog();
+        while (session_list_->topLevelItemCount() > int(rows.size()))
+            delete session_list_->takeTopLevelItem(session_list_->topLevelItemCount() - 1);
+        for (int n = 0; n < int(rows.size()); ++n) {
+            auto& r = rows[n];
+            auto* item = session_list_->topLevelItem(n);
+            if (!item)
+                item = new QTreeWidgetItem(session_list_);
+            QStringList cells = {qs(r.id),
+                                 qs(r.mode),
+                                 qs(r.source),
+                                 qs(r.state),
+                                 QString::number(r.received),
+                                 QString::number(r.dropped)};
+            for (int c = 0; c < cells.size(); ++c)
+                if (item->text(c) != cells[c])
+                    item->setText(c, cells[c]);
+            item->setToolTip(0, qs(r.revision + " " + r.detail));
+        }
+    }
     std::deque<Observation> batch;
     std::string note;
-    runner_.drain(batch, note);
+    runner_->drain(batch, note);
     for (auto& o : batch) {
         if (!freeze_->isChecked()) {
             scope_->append(o);
@@ -222,8 +259,8 @@ void MainWindow::drain() {
         workbench_.notify(qs(note));
     }
     counters_->setText(QString("记录 %1   ·   显示队列覆盖 %2")
-                           .arg(runner_.seen.load())
-                           .arg(runner_.omitted.load()));
+                           .arg(runner_->seen.load())
+                           .arg(runner_->omitted.load()));
 }
 MainWindow::MainWindow() {
     setWindowTitle("XLink Studio");
@@ -249,12 +286,12 @@ bool MainWindow::multi_interface_self_test(const Path& project) {
     launch("virtual", d);
     QElapsedTimer t;
     t.start();
-    while (runner_.running && t.elapsed() < 5000) {
+    while (runner_->running && t.elapsed() < 5000) {
         QApplication::processEvents();
         QThread::msleep(5);
     }
     drain();
-    if (runner_.running || network_->topLevelItemCount() != 2 || device_rows_.size() != 4)
+    if (runner_->running || network_->topLevelItemCount() != 2 || device_rows_.size() != 4)
         return false;
     std::set<InterfaceId> decoded;
     for (int i = 0; i < traffic_.rowCount(); ++i) {
@@ -269,7 +306,7 @@ bool MainWindow::self_test() {
     start_sim();
     QElapsedTimer t;
     t.start();
-    while (runner_.running && t.elapsed() < 5000) {
+    while (runner_->running && t.elapsed() < 5000) {
         QApplication::processEvents();
         QThread::msleep(5);
     }
@@ -280,6 +317,71 @@ bool MainWindow::self_test() {
     select(0);
     return selected_["detail"]["fields"][0]["raw"] == -123 &&
            bytes_->toPlainText().contains("85 FF");
+}
+void MainWindow::closeEvent(QCloseEvent* event) {
+    sessions_->stopInputs();
+    if (sessions_->inputsRunning()) {
+        event->ignore();
+        if (!closing_) {
+            closing_ = true;
+            QTimer::singleShot(20, this, [this] {
+                closing_ = false;
+                close();
+            });
+        }
+        return;
+    }
+    workbench_.save();
+    QMainWindow::closeEvent(event);
+}
+void MainWindow::setInputMode(bool writable) {
+    transactions_->setEnabled(writable);
+    streams_->setEnabled(writable);
+    raw_send_->setEnabled(writable && raw_session_);
+}
+void MainWindow::releaseRaw() {
+    if (!raw_session_)
+        return;
+    sessions_->detach(std::exchange(raw_session_, 0));
+    raw_send_->setEnabled(false);
+}
+void MainWindow::connectionDialog() {
+    auto choice = chooseConnection(this, project_);
+    if (!choice)
+        return;
+    if (choice->mode == "Replay") {
+        open_replay();
+        return;
+    }
+    if (choice->mode == "Simulator") {
+        start_sim();
+        return;
+    }
+    if (choice->mode == "Participant") {
+        releaseRaw();
+        auto ingress = project_.ingress(choice->interface);
+        PortConfig port{choice->source.toStdString(), ingress, PortMode::Participant, choice->node};
+        raw_session_ = sessions_->attachRaw(
+            project_, port, {choice->interface, choice->node, choice->can, choice->fd});
+        runner_->requestStop();
+        raw_interface_ = choice->interface;
+        source_ = port.source;
+        connection_->setText(tr("Participant · %1").arg(choice->source));
+        can_->setText(QString("0x%1").arg(choice->can, 0, 16));
+        fd_->setChecked(choice->fd);
+        setInputMode(true);
+        workbench_.open("console");
+        return;
+    }
+    auto doc = project_.document;
+    if (!explicit_project_ || (choice->provider != "socketcan" && choice->provider != "qtcan")) {
+        doc["flows"] = Json::array();
+        if (doc.at("format") == 2)
+            doc["bindings"] = Json::array();
+    }
+    if (doc.at("format") == 1)
+        doc["link"] = choice->source.toStdString();
+    launch(choice->source.toStdString(), Deployment::parse(doc), {}, 0, choice->interface);
 }
 void MainWindow::buildToolbar() {
     auto bar = addToolBar(tr("Session"));
@@ -296,7 +398,11 @@ void MainWindow::buildToolbar() {
             return;
         auto d = Deployment::load(path(s));
         Engine valid(d);
-        runner_.clear();
+        runner_->requestStop();
+        runner_ = std::make_shared<Runner>();
+        current_input_.clear();
+        releaseRaw();
+        setInputMode(true);
         project_ = d;
         transactions_->projectChanged();
         streams_->projectChanged();
@@ -314,44 +420,8 @@ void MainWindow::buildToolbar() {
         w->setAttribute(Qt::WA_DeleteOnClose);
         w->show();
     });
-#ifdef STUDIO_QT_IO
-    action("连接其他接口…", [&] {
-        bool ok = false;
-        auto uri = QInputDialog::getText(
-            this, "原始数据采集", "qtcan://插件/设备、udp://IP:端口、tcp://IP:端口 或 uart:///设备",
-            QLineEdit::Normal, "udp://127.0.0.1:9900", &ok);
-        if (!ok || uri.isEmpty())
-            return;
-        auto j = project_.document;
-        if (!uri.startsWith("qtcan://") || !explicit_project_) {
-            j["flows"] = Json::array();
-            if (j.at("format") == 2)
-                j["bindings"] = Json::array();
-        }
-        if (j.at("format") == 1)
-            j["link"] = uri.toStdString();
-        launch(uri.toStdString(), Deployment::parse(j));
-    });
-#endif
-    action("虚拟连接", [&] { start_sim(); });
-#ifdef STUDIO_SOCKETCAN
-    action("连接 CAN", [&] {
-        bool ok = false;
-        auto name = QInputDialog::getText(this, "SocketCAN · 软件只读", "已配置的接口",
-                                          QLineEdit::Normal, "can0", &ok);
-        if (!ok || name.isEmpty())
-            return;
-        auto d = project_;
-        if (!explicit_project_) {
-            auto j = d.document;
-            j["flows"] = Json::array();
-            if (j.at("format") == 2)
-                j["bindings"] = Json::array();
-            d = Deployment::parse(j);
-        }
-        launch(name.toStdString(), d);
-    });
-#endif
+    action(tr("Connections…"), [this] { connectionDialog(); });
+    action(tr("Simulator"), [this] { start_sim(); });
     action("记录到…", [&] {
         auto dest =
             QFileDialog::getSaveFileName(this, "下一次连接的采集目录", {}, "XLink 会话 (*.xcap)");
@@ -366,8 +436,10 @@ void MainWindow::buildToolbar() {
     });
     action("打开记录", [&] { open_replay(); });
     action("停止", [&] {
-        runner_.stop();
-        status_->setText("已停止");
+        runner_->requestStop();
+        releaseRaw();
+        setInputMode(true);
+        status_->setText(tr("Stop requested"));
     });
     status_ = new QLabel("就绪");
     connection_ = new QLabel("离线");

@@ -8,13 +8,21 @@
 namespace ui {
 using namespace studio;
 class Runner {
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::deque<Observation> pending_;
-    std::string final_;
+    std::string final_, outcome_;
     std::jthread worker_;
 
   public:
-    std::atomic_bool paused{}, running{};
+    std::atomic_bool paused{}, running{}, failed{};
+    void requestStop() {
+        if (worker_.joinable())
+            worker_.request_stop();
+    }
+    std::string result() const {
+        std::lock_guard lock(mutex_);
+        return outcome_;
+    }
     std::atomic_uint steps{}, speed{1};
     std::atomic_uint64_t omitted{}, seen{};
     ~Runner() {
@@ -31,6 +39,8 @@ class Runner {
         std::lock_guard lock(mutex_);
         pending_.clear();
         final_.clear();
+        failed = false;
+        outcome_.clear();
         omitted = 0;
         seen = 0;
         paused = false;
@@ -123,10 +133,12 @@ class Runner {
                 if (writer)
                     writer->finish();
             } catch (const std::exception& e) {
+                failed = true;
                 result = e.what();
             }
             {
                 std::lock_guard lock(mutex_);
+                outcome_ = result;
                 final_ = std::move(result);
             }
             running = false;

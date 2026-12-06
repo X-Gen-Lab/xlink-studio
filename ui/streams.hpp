@@ -1,5 +1,5 @@
 #pragma once
-#include "studio/runtime/session.hpp"
+#include "application/sessions.hpp"
 #include <QWidget>
 class QComboBox;
 class QCheckBox;
@@ -10,15 +10,15 @@ class QPushButton;
 class QProgressBar;
 namespace ui {
 class StreamPresenter {
-    studio::SessionManager manager_;
+    std::shared_ptr<SessionController> sessions_;
     studio::SessionId session_{};
     uint64_t transfer_{};
     std::future<uint64_t> pending_;
     std::future<void> closing_;
 
   public:
-    explicit StreamPresenter(studio::OpenPort open)
-        : manager_(std::move(open), studio::make_provider_wait) {}
+    explicit StreamPresenter(std::shared_ptr<SessionController> sessions)
+        : sessions_(std::move(sessions)) {}
     void open(const studio::Deployment&, uint32_t, bool, const std::string&, const std::string&,
               const studio::Path&);
     void start(uint32_t, studio::TransferRequest);
@@ -55,8 +55,7 @@ class StreamWorkspace final : public QWidget {
     void controls();
 
   public:
-    explicit StreamWorkspace(const studio::Deployment&,
-                             studio::OpenPort = studio::open_transport_port,
+    explicit StreamWorkspace(const studio::Deployment&, std::shared_ptr<SessionController>,
                              studio::Path store = {});
     void projectChanged();
 };

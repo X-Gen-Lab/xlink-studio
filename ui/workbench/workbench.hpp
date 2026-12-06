@@ -1,4 +1,5 @@
 #pragma once
+#include "../application/context.hpp"
 #include "actions.hpp"
 #include "documents.hpp"
 #include "studio/host.hpp"
@@ -6,6 +7,8 @@
 namespace ui {
 class Workbench final {
     QMainWindow& window_;
+    WorkspaceContext& context_;
+    void locate();
     Documents* docs_;
     QToolBar* activity_;
     QDockWidget *explorer_, *inspector_, *bottom_;
@@ -29,7 +32,8 @@ class Workbench final {
 
   public:
     ActionRegistry commands;
-    explicit Workbench(QMainWindow&);
+    explicit Workbench(QMainWindow&, WorkspaceContext&);
+    ~Workbench();
     void add(QString id, QWidget* widget);
     void open(QString id);
     void project(const studio::Deployment&);

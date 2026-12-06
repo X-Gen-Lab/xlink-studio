@@ -16,17 +16,16 @@ int main(int argc, char** argv) {
         auto file = root / "object";
         std::ofstream(file) << "test";
         std::unique_ptr<ITransportPort> other;
-        ui::StreamWorkspace w(
-            d,
-            [&](const PortConfig& p) {
-                auto pair = make_virtual_can_pair(p,
-                                                  {"peer", p.ingress, PortMode::Participant,
-                                                   NodeIdentity::from(d.service(200).target)},
-                                                  256);
-                other = std::move(pair.second);
-                return std::move(pair.first);
-            },
-            root / "epochs.db");
+        ui::StreamWorkspace w(d, std::make_shared<ui::SessionController>([&](const PortConfig& p) {
+                                  auto pair = make_virtual_can_pair(
+                                      p,
+                                      {"peer", p.ingress, PortMode::Participant,
+                                       NodeIdentity::from(d.service(200).target)},
+                                      256);
+                                  other = std::move(pair.second);
+                                  return std::move(pair.first);
+                              }),
+                              root / "epochs.db");
         w.show();
         auto line = [&](const char* name, QString text) {
             w.findChild<QLineEdit*>(name)->setText(text);

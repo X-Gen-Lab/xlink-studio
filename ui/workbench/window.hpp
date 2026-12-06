@@ -12,12 +12,22 @@ namespace ui {
 using namespace studio;
 class MainWindow final : public QMainWindow {
     Deployment project_ = Deployment::example();
-    bool explicit_project_{};
+    bool explicit_project_{}, closing_{};
     TransactionWorkspace* transactions_{};
     StreamWorkspace* streams_{};
     NetworkInspector* network_inspector_{};
-    Runner runner_;
+    std::shared_ptr<SessionController> sessions_ = std::make_shared<SessionController>();
+    std::shared_ptr<Runner> runner_ = std::make_shared<Runner>();
+    std::string current_input_;
+    QTreeWidget* session_list_{};
     Path capture_, replay_;
+    studio::SessionId raw_session_{};
+    studio::InterfaceId raw_interface_{};
+    QPushButton* raw_send_{};
+    void connectionDialog();
+    void releaseRaw();
+    void setInputMode(bool writable);
+
     Traffic traffic_;
     Scope* scope_{};
     QGridLayout* charts_{};
@@ -43,7 +53,8 @@ class MainWindow final : public QMainWindow {
     QSpinBox *seed_{}, *count_{}, *seek_{};
     QLineEdit *can_{}, *data_{};
     QCheckBox *fd_{}, *freeze_{};
-    Workbench workbench_{*this};
+    WorkspaceContext context_;
+    Workbench workbench_{*this, context_};
     QLabel *status_{}, *connection_{}, *counters_{};
     QTimer timer_;
     Json selected_;
@@ -66,7 +77,8 @@ class MainWindow final : public QMainWindow {
     }
     QVBoxLayout* page(QString id, QString title);
     void projection(const Deployment& d);
-    void launch(std::string source, Deployment d, Simulation sim = {}, uint64_t seek = 0);
+    void launch(std::string source, Deployment d, Simulation sim = {}, uint64_t seek = 0,
+                std::optional<InterfaceId> binding = {});
     void start_sim();
     void open_replay();
     void show_bytes(uint64_t id, int start = -1, int length = 0);
@@ -74,10 +86,7 @@ class MainWindow final : public QMainWindow {
     void drain();
 
   public:
-    void closeEvent(QCloseEvent* e) override {
-        workbench_.save();
-        QMainWindow::closeEvent(e);
-    }
+    void closeEvent(QCloseEvent* e) override;
     bool shell_test() {
         return workbench_.exercise();
     }
