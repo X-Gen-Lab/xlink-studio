@@ -3,9 +3,11 @@
 namespace ui {
 void MainWindow::buildProject() {
     auto sch = page("schema", tr("部署与 Schema"));
-    schema_ = new QPlainTextEdit;
-    schema_->setLineWrapMode(QPlainTextEdit::NoWrap);
-    sch->addWidget(schema_);
+    editor_ = new ProjectEditor;
+    schema_ = editor_->source();
+    editor_->load(project_);
+    sch->addWidget(editor_, 1);
+    addGeneratorAction(this, sch);
     sch->addWidget(button("校验并另存工程…", [&] {
         auto d = Deployment::parse(Json::parse(schema_->toPlainText().toStdString()));
         Engine valid(d);

@@ -5,6 +5,7 @@
 #include "../traffic.hpp"
 #include "../transactions.hpp"
 #include "../workspaces/monitor/traffic_filter.hpp"
+#include "../workspaces/project/editor.hpp"
 #include "workbench.hpp"
 #include <QtWidgets>
 #include <set>
@@ -63,6 +64,7 @@ class MainWindow final : public QMainWindow {
     QTableView* table_{};
     QTreeWidget* topology_{};
     QTreeWidget *network_{}, *device_{}, *fields_{};
+    ProjectEditor* editor_{};
     QPlainTextEdit *schema_{}, *console_output_{};
     QTextBrowser* bytes_{};
     QComboBox *signal_{}, *fault_{}, *rate_{};

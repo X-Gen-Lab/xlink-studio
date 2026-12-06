@@ -91,7 +91,7 @@ void MainWindow::projection(const Deployment& d) {
     }
     clear_charts();
     bind_chart(scope_);
-    schema_->setPlainText(qs(d.document.dump(2)));
+
     for (int i = 0; i < network_->columnCount(); i++)
         network_->resizeColumnToContents(i);
 }
@@ -468,6 +468,7 @@ void MainWindow::buildToolbar() {
         releaseRaw();
         setInputMode(true);
         project_ = d;
+        editor_->load(d);
         transactions_->projectChanged();
         streams_->projectChanged();
         explicit_project_ = true;
