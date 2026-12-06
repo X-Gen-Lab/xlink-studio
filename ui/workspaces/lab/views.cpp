@@ -1,5 +1,6 @@
 #include "../../workbench/window.hpp"
 #include "default.hpp"
+#include "studio/services/lab.hpp"
 namespace ui {
 void MainWindow::buildLab() {
     auto lab = page("lab", tr("确定性仿真"));
@@ -48,7 +49,39 @@ void MainWindow::buildLab() {
         evaluate();
         dialog.exec();
     }));
-    lab->addStretch();
+    auto* run = new QPushButton(tr("Run test plan…"));
+    auto* report = new QPlainTextEdit;
+    report->setReadOnly(true);
+    lab->addWidget(run);
+    lab->addWidget(report);
+    auto result = std::make_shared<std::future<Json>>();
+    connect(run, &QPushButton::clicked, this, [=, this] {
+        auto plan =
+            QFileDialog::getOpenFileName(this, tr("Virtual test plan"), {}, "JSON (*.json)");
+        if (plan.isEmpty())
+            return;
+        auto dest = QFileDialog::getSaveFileName(this, tr("New result directory"));
+        if (dest.isEmpty())
+            return;
+        run->setEnabled(false);
+        report->setPlainText(tr("Running…"));
+        *result = std::async(std::launch::async, [d = project_, p = path(plan), out = path(dest)] {
+            return execute_lab(d, read_json(p), out);
+        });
+    });
+    auto* timer = new QTimer(report);
+    connect(timer, &QTimer::timeout, this, [=] {
+        if (!result->valid() ||
+            result->wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        try {
+            report->setPlainText(qs(result->get().dump(2)));
+        } catch (const std::exception& e) {
+            report->setPlainText(qs(e.what()));
+        }
+        run->setEnabled(true);
+    });
+    timer->start(120);
 }
 
 } // namespace ui

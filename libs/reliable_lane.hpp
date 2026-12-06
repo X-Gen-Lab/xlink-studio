@@ -8,9 +8,12 @@ struct Transactions {
     std::map<OperationId, TransactionSnapshot> rows;
     std::array<TransactionChange, 256> changes{};
     uint64_t cursor{};
+    std::function<void(const TransactionSnapshot&, bool)> on_change;
     void record(const TransactionSnapshot& row, bool forgotten = false) noexcept {
         changes[cursor % changes.size()] = {row.operation, row.state, steady_us(), forgotten};
         ++cursor;
+        if (on_change)
+            on_change(row, forgotten);
     }
     TransactionChanges since(uint64_t after) const {
         if (after > cursor)

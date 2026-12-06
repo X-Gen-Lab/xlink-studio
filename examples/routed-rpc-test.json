@@ -1,0 +1,26 @@
+{
+  "name": "routed_rpc_reply_loss",
+  "environment": "virtual",
+  "steps": [
+    {
+      "inject_fault": {
+        "type": "drop_response",
+        "count": 1
+      }
+    },
+    {
+      "rpc": {
+        "service": 1,
+        "hex": "01020304"
+      }
+    },
+    {
+      "expect": {
+        "/remote_outcome": "reported_success",
+        "/response_hex": "01020304",
+        "/handlers/0/executions": 1,
+        "/discarded_responses": 1
+      }
+    }
+  ]
+}

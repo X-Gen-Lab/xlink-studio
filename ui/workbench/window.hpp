@@ -22,7 +22,7 @@ class MainWindow final : public QMainWindow {
     std::shared_ptr<Runner> runner_ = std::make_shared<Runner>();
     std::string current_input_;
     QTreeWidget* session_list_{};
-    Path capture_, replay_;
+    Path replay_;
     studio::SessionId raw_session_{};
     studio::InterfaceId raw_interface_{};
     QPushButton *raw_send_{}, *publish_{};
@@ -112,6 +112,8 @@ class MainWindow final : public QMainWindow {
         return workbench_.exercise();
     }
     MainWindow();
+    void openProject(const Path&);
+    bool saveNetworkImage(const Path&, QString);
     bool multi_interface_self_test(const Path& project);
     bool self_test();
 };

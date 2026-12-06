@@ -34,12 +34,21 @@ class SessionController {
     std::deque<studio::Json> history_;
     studio::SessionId attachScoped(studio::SessionConfig, const studio::PortConfig&);
     uint64_t serial_{};
+    studio::Path next_capture_;
     void remember(SessionNotice);
     static std::string key(studio::SessionId);
 
   public:
     explicit SessionController(studio::OpenPort open = studio::open_transport_port)
         : host_(std::move(open), studio::make_provider_wait) {}
+    void armCapture(studio::Path p) {
+        std::lock_guard lock(guard_);
+        next_capture_ = std::move(p);
+    }
+    studio::Path pendingCapture() const {
+        std::lock_guard lock(guard_);
+        return next_capture_;
+    }
     studio::SessionManager& host() {
         return host_;
     }

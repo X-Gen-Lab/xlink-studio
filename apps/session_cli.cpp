@@ -99,11 +99,12 @@ int run_publication(const Deployment& d, PortConfig port, SamplePublication requ
 }
 int run_session_cli(const Deployment& d, std::vector<PortConfig> ports,
                     std::optional<TransactionActivation> activation,
-                    std::optional<NetworkActivation> routing) {
+                    std::optional<NetworkActivation> routing, Path capture) {
     SessionManager manager(open_transport_port, make_provider_wait);
     SessionConfig cfg{DeploymentSnapshot(d), std::move(ports)};
     cfg.transactions = std::move(activation);
     cfg.routing = std::move(routing);
+    cfg.capture = std::move(capture);
     auto id = manager.open(std::move(cfg));
     manager.start(id);
     std::cout << snapshot(manager.inspect(id)).dump() << std::endl;

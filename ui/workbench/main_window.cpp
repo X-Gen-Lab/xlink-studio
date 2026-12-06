@@ -126,14 +126,12 @@ void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64
     source_ = source;
     connection_->setText(qs(source + "  /  " + d.link_label()));
     status_->setText("运行中");
-    auto dest = source == "replay" ? Path{} : capture_;
+    auto dest = source == "replay" ? Path{} : sessions_->pendingCapture();
     viewed_archive_ = source == "replay" ? replay_ : dest;
     requested_.reset();
     std::tie(current_input_, runner_) =
         sessions_->startInput(d, source, replay_, dest, sim, seek, ingress);
     context_.bind(qs(content_digest(d.document)), qs(current_input_));
-    if (source != "replay")
-        capture_.clear();
 }
 void MainWindow::start_sim() {
     Simulation sim;
@@ -455,6 +453,39 @@ void MainWindow::connectionDialog() {
         doc["link"] = choice->source.toStdString();
     launch(choice->source.toStdString(), Deployment::parse(doc), {}, 0, choice->interface);
 }
+void MainWindow::openProject(const Path& file) {
+    auto d = Deployment::load(file);
+    Engine valid(d);
+    runner_->requestStop();
+    runner_ = std::make_shared<Runner>();
+    current_input_.clear();
+    viewed_archive_.clear();
+    requested_.reset();
+    releaseRaw();
+    setInputMode(true);
+    sessions_->armCapture({});
+    source_.clear();
+    replay_.clear();
+    project_ = d;
+    editor_->load(d);
+    transactions_->projectChanged();
+    streams_->projectChanged();
+    explicit_project_ = true;
+    traffic_.clear();
+    scope_->clear();
+    fields_->clear();
+    bytes_->clear();
+    projection(d);
+    connection_->setText("离线");
+    status_->setText("已载入部署");
+}
+bool MainWindow::saveNetworkImage(const Path& file, QString dest) {
+    openProject(file);
+    resize(1440, 900);
+    workbench_.open("network");
+    QApplication::processEvents();
+    return grab().save(dest);
+}
 void MainWindow::buildToolbar() {
     auto bar = addToolBar(tr("Session"));
     bar->setObjectName("sessionToolbar");
@@ -468,27 +499,7 @@ void MainWindow::buildToolbar() {
         auto s = QFileDialog::getOpenFileName(this, "打开部署清单", {}, "JSON (*.json)");
         if (s.isEmpty())
             return;
-        auto d = Deployment::load(path(s));
-        Engine valid(d);
-        runner_->requestStop();
-        runner_ = std::make_shared<Runner>();
-        current_input_.clear();
-        viewed_archive_.clear();
-        requested_.reset();
-        releaseRaw();
-        setInputMode(true);
-        project_ = d;
-        editor_->load(d);
-        transactions_->projectChanged();
-        streams_->projectChanged();
-        explicit_project_ = true;
-        traffic_.clear();
-        scope_->clear();
-        fields_->clear();
-        bytes_->clear();
-        projection(d);
-        connection_->setText("离线");
-        status_->setText("已载入部署");
+        openProject(path(s));
     });
     action("独立会话窗口", [&] {
         auto* w = new MainWindow;
@@ -502,11 +513,11 @@ void MainWindow::buildToolbar() {
             QFileDialog::getSaveFileName(this, "下一次连接的采集目录", {}, "XLink 会话 (*.xcap)");
         if (dest.isEmpty())
             return;
-        capture_ = path(dest);
-        if (std::filesystem::exists(capture_)) {
-            capture_.clear();
+        auto capture = path(dest);
+        if (std::filesystem::exists(capture)) {
             throw std::runtime_error("请选择新的目录名");
         }
+        sessions_->armCapture(capture);
         status_->setText("下一次实时或虚拟连接将记录到 " + dest);
     });
     action("打开记录", [&] { open_replay(); });
@@ -528,6 +539,15 @@ int runWorkbench(QApplication& app) {
     MainWindow window;
     auto args = app.arguments();
     window.show();
+    if (args.size() == 4 && args[1] == "--network-image") {
+        try {
+            return window.saveNetworkImage(QFileInfo(args[2]).filesystemFilePath(), args[3]) ? 0
+                                                                                             : 1;
+        } catch (const std::exception& e) {
+            qWarning("%s", e.what());
+            return 2;
+        }
+    }
     if (args.contains("--shell-self-test"))
         return window.shell_test() ? 0 : 1;
     if (args.contains("--self-test"))

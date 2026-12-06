@@ -26,6 +26,7 @@ struct SessionConfig {
     std::optional<NetworkActivation> routing;
     std::optional<RawGrant> raw;
     std::optional<uint32_t> sample_flow;
+    Path capture;
 };
 struct SessionSnapshot {
     SessionId id{};

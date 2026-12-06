@@ -64,10 +64,12 @@ class Runner {
                     reader = std::make_unique<Replay>(file);
                 if (!capture.empty())
                     writer = std::make_unique<Recorder>(capture, deployment, source);
+                uint64_t threshold = seek;
+                bool first = true;
                 Session session(
                     deployment,
                     [&](const Observation& o) {
-                        if (o.raw.us < seek)
+                        if (o.raw.us < threshold)
                             return;
                         ++seen;
                         std::lock_guard lock(mutex_);
@@ -83,7 +85,12 @@ class Runner {
                     if (stop.stop_requested())
                         return false;
                     if (source == "virtual" || source == "replay") {
-                        if (frame.us >= seek) {
+                        if (first && source == "replay") {
+                            threshold = seek > UINT64_MAX - frame.us ? UINT64_MAX : frame.us + seek;
+                            last_time = threshold;
+                        }
+                        first = false;
+                        if (frame.us >= threshold) {
                             auto wait = frame.us >= last_time ? frame.us - last_time : 0;
                             while (!stop.stop_requested()) {
                                 if (paused) {
@@ -100,7 +107,7 @@ class Runner {
                                 wait -= slice;
                             }
                         }
-                        last_time = std::max(seek, frame.us);
+                        last_time = std::max(threshold, frame.us);
                     }
                     if (stop.stop_requested())
                         return false;

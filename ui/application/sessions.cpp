@@ -42,13 +42,19 @@ SessionId SessionController::attach(const Deployment& d, const PortConfig& port,
         if (!a.raw && a.port.source == port.source && a.port.ingress == port.ingress &&
             a.port.local_node == port.local_node && a.digest == digest && a.proof == proof &&
             a.store == database && host_.inspect(id).state == SessionState::Running) {
+            if (!next_capture_.empty())
+                throw std::invalid_argument(
+                    "Stop the existing session before starting a new recording");
             ++a.users;
             return id;
         }
-    auto id = host_.open(
-        {DeploymentSnapshot(d), {port}, 32, 1024, TransactionActivation{database, proof}});
+    SessionConfig cfg{
+        DeploymentSnapshot(d), {port}, 32, 1024, TransactionActivation{database, proof}};
+    cfg.capture = next_capture_;
+    auto id = host_.open(std::move(cfg));
     try {
         host_.start(id);
+        next_capture_.clear();
         active_.emplace(id, Active{port, digest, proof, database});
     } catch (const std::exception& e) {
         remember({key(id), "Participant", digest, port.source, "Faulted", e.what()});
@@ -71,11 +77,13 @@ SessionId SessionController::attachSample(const Deployment& d, const PortConfig&
 }
 SessionId SessionController::attachScoped(SessionConfig cfg, const PortConfig& port) {
     std::lock_guard lock(guard_);
+    cfg.capture = next_capture_;
     auto grant = cfg.raw;
     auto digest = content_digest(cfg.deployment.get().document);
     auto id = host_.open(std::move(cfg));
     try {
         host_.start(id);
+        next_capture_.clear();
         active_.emplace(id, Active{port, digest, {}, {}, grant});
     } catch (const std::exception& e) {
         remember({key(id), "Participant", digest, port.source, "Faulted", e.what()});
@@ -138,6 +146,8 @@ SessionController::startInput(const Deployment& d, std::string source, Path repl
     if (source == "replay" && !capture.empty())
         throw std::invalid_argument("Replay is read-only");
     w->start(d, source, replay, capture, sim, seek, ingress);
+    if (!capture.empty() && capture == next_capture_)
+        next_capture_.clear();
     inputs_.push_back({{id,
                         mode,
                         content_digest(d.document),

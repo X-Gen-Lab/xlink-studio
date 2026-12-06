@@ -1,4 +1,5 @@
 #include "live_network.hpp"
+#include "participant_archive.hpp"
 #include "reliable_lane.hpp"
 #include <condition_variable>
 #include <deque>
@@ -76,6 +77,23 @@ class Runtime {
     std::map<InterfaceId, Binding> ports_; // owner only
     size_t outstanding_{};
     Transactions book_;
+    std::unique_ptr<ParticipantArchive> archive_;
+    std::exception_ptr archive_error_;
+    void archiveTransaction(const TransactionSnapshot& snapshot, bool forgotten) noexcept {
+        if (archive_error_)
+            return;
+        try {
+            auto detail = snapshot.json();
+            detail.erase("feedback_frame");
+            detail.erase("response");
+            detail.erase("request");
+            detail.erase("operation_key");
+            archive_->event(forgotten ? "transaction_forgotten" : "transaction_change", steady_us(),
+                            std::move(detail));
+        } catch (...) {
+            archive_error_ = std::current_exception();
+        }
+    }
     std::unique_ptr<LiveNetwork> network_;
     Json final_network_;
     std::unique_ptr<StreamWorker> storage_;
@@ -88,10 +106,24 @@ class Runtime {
     std::deque<std::packaged_task<void()>> commands_;
     uint64_t event(RuntimeEvent e) {
         std::lock_guard lock(guard_);
-        if (auto* h = std::get_if<FrameHandoff>(&e))
+        if (auto* h = std::get_if<FrameHandoff>(&e)) {
             snapshot_.driver_accepted += h->status == SubmitStatus::DriverAccepted;
-        else
-            std::get<Frame>(e).id = ++snapshot_.received;
+            if (archive_ && !archive_error_)
+                try {
+                    archive_->event("driver_handoff", h->us,
+                                    {{"ticket", h->ticket.serial},
+                                     {"interface", h->interface},
+                                     {"driver_accepted", h->status == SubmitStatus::DriverAccepted},
+                                     {"status_code", int(h->status)}});
+                } catch (...) {
+                    archive_error_ = std::current_exception();
+                }
+        } else {
+            auto& frame = std::get<Frame>(e);
+            frame.id = ++snapshot_.received;
+            if (archive_)
+                archive_->raw(frame);
+        }
         if (events_.size() >= config_.event_capacity)
             ++snapshot_.event_drops;
         else
@@ -191,6 +223,8 @@ class Runtime {
             if (network_)
                 if (auto time = network_->step())
                     schedule(*time);
+            if (archive_error_)
+                std::rethrow_exception(archive_error_);
             auto now = steady_us();
             if (wake && *wake <= now)
                 continue;
@@ -277,6 +311,13 @@ class Runtime {
     void run() {
         std::string error;
         try {
+            if (!config_.capture.empty()) {
+                archive_ =
+                    std::make_unique<ParticipantArchive>(config_.capture, config_.deployment.get());
+                book_.on_change = [this](const auto& r, bool forgotten) noexcept {
+                    archiveTransaction(r, forgotten);
+                };
+            }
             auto waiter = open_wait_(config_.ports);
             if (!waiter)
                 throw std::runtime_error("missing owner wait");
@@ -393,6 +434,21 @@ class Runtime {
             error = e.what();
         }
         error = shutdown(std::move(error));
+        if (archive_) {
+            book_.on_change = {};
+            try {
+                if (archive_error_)
+                    std::rethrow_exception(archive_error_);
+                for (auto& [_, row] : final_streams_)
+                    archive_->event("stream_final", steady_us(), row.json());
+                archive_->event("session_closed", steady_us(), {{"fault", error}});
+                archive_->finish(error.empty());
+            } catch (const std::exception& e) {
+                if (error.empty())
+                    error = e.what();
+            }
+            archive_.reset();
+        }
         {
             std::lock_guard lock(wake_gate_->mutex);
             wake_gate_->wait = nullptr;

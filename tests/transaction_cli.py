@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     fields = dict(linear_velocity=-123, angular_velocity=45)
     with participant("server", [1,258,9], echo_service=100, accept_event=101) as server:
-        with participant("client", [1,257,7]) as client:
+        with participant("client", [1,257,7], capture=work / "client.xcap") as client:
             for peer in (server, client):
                 wait(peer.services, lambda states: len(states)==2 and all(s["active"] for s in states))
             refused(lambda: client.submit(100, dict(fields, linear_velocity=32768), 1000000))
@@ -57,3 +57,15 @@ with tempfile.TemporaryDirectory() as tmp:
             client.forget(rpc)
             assert client.changes(changes["cursor"])["entries"][0]["forgotten"]
             refused(lambda: client.inspect(rpc))
+
+    capture = work / "client.xcap"
+    manifest = json.loads((capture / "manifest.json").read_text())
+    journal = [json.loads(line) for line in (capture / "events.xevt").read_text().splitlines()]
+    assert journal[-1]["kind"] == "session_closed" and not journal[-1]["evidence"]["fault"]
+    assert all(entry["session"] == manifest["session_id"] for entry in journal)
+    settled = next(e["evidence"] for e in journal if e["kind"] == "transaction_change"
+                   and e["evidence"]["operation"] == rpc and e["evidence"]["state"] == "settled")
+    assert settled["feedback_record"] == result["feedback_record"]
+    assert "request" not in settled and "response" not in settled
+    observed = list(host.replay(capture))
+    assert any(row["record"] == settled["feedback_record"] for row in observed)

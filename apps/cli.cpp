@@ -1,6 +1,7 @@
 #include "session_cli.hpp"
 #include "studio/providers.hpp"
 #include "studio/runtime/network.hpp"
+#include "studio/services/lab.hpp"
 #ifdef STUDIO_QT_IO
 #include <QCoreApplication>
 #endif
@@ -69,6 +70,7 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli network-lab --project FILE (--service N | --group N) --data HEX [--authorization REF] [--drop-response] [--capture DIR]
   xlink-cli validate --project FILE
   xlink-cli idl --project FILE --flow ID --name TypeName
+  xlink-cli lab-run --project FILE --plan FILE --output NEW_DIRECTORY
   xlink-cli object-describe --file FILE --type NAME
   xlink-cli stream-manifest --manifest DATABASE
   xlink-cli stream-export --manifest DATABASE --output NEW_FILE
@@ -79,7 +81,7 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
                            --data HEX [--interface-id ID] [--sequence N] [--count N]
                            --residence-us N [--period-us N] [--lifetime-us N]
   xlink-cli session --project FILE [--participant] (--interface NAME [--interface-id ID] | --ports FILE)
-                    [--isolation-ref REFERENCE --generation-store FILE] [--echo-service ID] [--accept-event ID]
+                    [--isolation-ref REFERENCE --generation-store FILE] [--echo-service ID] [--accept-event ID] [--capture NEW_DIRECTORY]
   xlink-cli can-devices [--plugin NAME]
   xlink-cli analyze --session DIR
   xlink-cli pcapng --session DIR > capture.pcapng
@@ -166,6 +168,15 @@ int main(int argc, char** argv) {
         }
         auto project = args.take("--project");
         auto d = project.empty() ? Deployment::example() : Deployment::load(project);
+        if (cmd == "lab-run") {
+            auto plan = args.take("--plan"), out = args.take("--output");
+            args.done();
+            if (plan.empty() || out.empty())
+                throw std::invalid_argument("Provide --plan and --output");
+            auto result = execute_lab(d, read_json(plan), std::filesystem::u8path(out));
+            std::cout << result.dump(2) << "\n";
+            return result.at("passed") == true ? 0 : 3;
+        }
         if (cmd == "topology") {
             auto capture = args.take("--session");
             if (!capture.empty()) {
@@ -348,8 +359,10 @@ int main(int argc, char** argv) {
                 }
             } else if (!route_echo.empty())
                 throw std::invalid_argument("route-echo requires router mode");
+            auto capture = std::filesystem::u8path(args.take("--capture"));
             args.done();
-            return run_session_cli(d, std::move(ports), std::move(reliable), std::move(routing));
+            return run_session_cli(d, std::move(ports), std::move(reliable), std::move(routing),
+                                   std::move(capture));
         }
         if (cmd == "publish-sample") {
             if (!args.take_flag("--participant") || project.empty())

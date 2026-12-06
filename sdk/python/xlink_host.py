@@ -29,6 +29,14 @@ class Host:
             args += ["--capture",capture]
         return self._records(*args)
 
+    def run_lab(self, project, plan, output):
+        result = subprocess.run([self.executable, "lab-run", "--project", str(project),
+                                 "--plan", str(plan), "--output", str(output)],
+                                capture_output=True, text=True, encoding="utf-8")
+        if result.returncode not in (0, 3):
+            raise RuntimeError(result.stderr.strip())
+        return json.loads(result.stdout)
+
     def replay(self, session, from_us=0):
         return self._records("replay","--session",session,"--from-us",from_us)
 
@@ -41,12 +49,14 @@ class Host:
 class TransactionSession:
     """A long-lived JSONL participant. Deadlines and SDK progress belong to the host."""
     def __init__(self, host, project, ports, generation_store, isolation_reference,
-                 echo_service=None, accept_event=None, *, router=False, route_echo=None):
+                 echo_service=None, accept_event=None, *, router=False, route_echo=None, capture=None):
         import threading
         self._lock = threading.Lock()
         args = [host.executable, "session", "--participant", "--project", project,
                 "--ports", ports, "--generation-store", generation_store,
                 "--isolation-ref", isolation_reference]
+        if capture is not None:
+            args += ["--capture", capture]
         if router:
             args.append("--router")
         if route_echo is not None:
