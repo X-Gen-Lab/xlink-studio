@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/X-Gen-Lab/xgen-link.git",
   "sdk": {
-    "version": "2.3.0",
-    "commit": "4c02983a99954e30453d18a4f8bb531def646fd2"
+    "version": "3.0.0",
+    "commit": "9b788ff74d418c78e49a462bdba0dd1d674ccd4d"
   },
   "payload_generator": {
     "commit": "60d20e55f128695ca25a5b47bcb42e168e936283",
