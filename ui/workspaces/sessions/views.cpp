@@ -1,4 +1,5 @@
 #include "../../workbench/window.hpp"
+#include "../monitor/session_document.hpp"
 #include "default.hpp"
 #include <fstream>
 namespace ui {
@@ -33,6 +34,25 @@ void MainWindow::buildSessions() {
         tree({tr("Session"), tr("Mode"), tr("Source"), tr("State"), tr("Received"), tr("Dropped")});
     session_list_->setObjectName("sessionCatalog");
     rep->addWidget(session_list_);
+    auto* documents = new QHBoxLayout;
+    for (auto type : {MonitorDocument::Traffic, MonitorDocument::Scope}) {
+        auto title = type == MonitorDocument::Traffic ? tr("Traffic") : tr("Scope");
+        documents->addWidget(button(tr("Open session %1").arg(title), [this, type, title] {
+            auto* row = session_list_->currentItem();
+            auto input = row ? sessions_->input(row->text(0).toStdString()) : std::nullopt;
+            if (!input)
+                throw std::invalid_argument(
+                    "Select a retained Observer, Simulator or Replay session.");
+            auto kind = type == MonitorDocument::Traffic ? "traffic" : "scope";
+            auto key =
+                QString("monitor/%1/%2/%3")
+                    .arg(kind, qs(content_digest(input->deployment->document)), qs(input->id));
+            workbench_.openScoped(key, title + " · " + qs(input->id), [input = *input, type] {
+                return new SessionDocument(input, type);
+            });
+        }));
+    }
+    rep->addLayout(documents);
     connect(session_list_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* row) {
         guard([&] {
             if (connected_ &&

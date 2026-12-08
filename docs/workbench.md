@@ -51,3 +51,7 @@ build/studio_soak examples/two-domain.json 259200
 ```
 
 interaction-profile 测量虚拟输入期间实际文档激活与重绘。studio_soak 在同一进程中以单调墙钟运行指定秒数，记录 SDK 发布数量、驱动接纳、接收及队列丢弃。真实适配器的发送完成点、硬件时间戳、Bus-Off、热插拔和机器人混合负载另行验收。
+
+## 多会话文档
+
+在 Sessions 中选择 Observer、Simulator 或 Replay 行，使用 Open session Traffic 或 Open session Scope 打开独立文档。相同部署、会话和类型会复用原标签。不同会话可分屏，分别筛选报文、选择信号、冻结与测量。表内的缺口数属于当前文档的订阅游标。关闭标签会释放其显示订阅，采集继续。最多同时打开 16 个会话文档，刚结束的四个输入可重新打开。布局只保存通用文档，重启后需显式连接。

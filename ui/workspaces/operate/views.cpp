@@ -138,8 +138,15 @@ void MainWindow::buildServices() {
     connect(list, &QTreeWidget::currentItemChanged, this, [=](QTreeWidgetItem* item) {
         detail->setPlainText(item ? item->data(0, Qt::UserRole).toString() : QString());
     });
-    operations->addWidget(button(tr("Refresh operations"), [=, this] {
+    auto* panel = new QTreeView;
+    panel->setModel(list->model());
+    panel->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    workbench_.operationPanel(panel);
+    auto refreshOperations = [=, this] {
         auto rows = sessions_->operations();
+        if (list->property("snapshot").toByteArray() == QByteArray::fromStdString(rows.dump()))
+            return;
+        list->setProperty("snapshot", QByteArray::fromStdString(rows.dump()));
         list->clear();
         for (const auto& row : rows) {
             auto* item = new QTreeWidgetItem(list, {qs(row.at("session").dump()),
@@ -147,7 +154,14 @@ void MainWindow::buildServices() {
                                                     qs(row.at("state")), qs(row.at("remote"))});
             item->setData(0, Qt::UserRole, qs(row.dump(2)));
         }
-    }));
+    };
+    operations->addWidget(button(tr("Refresh operations"), refreshOperations));
+    auto* historyTimer = new QTimer(panel);
+    connect(historyTimer, &QTimer::timeout, this, [=, this] {
+        if (panel->isVisible() || list->isVisible())
+            guard(refreshOperations);
+    });
+    historyTimer->start(1000);
     streams_ = new StreamWorkspace(project_, sessions_);
     page("streams", tr("Object transfers"))->addWidget(streams_);
 }

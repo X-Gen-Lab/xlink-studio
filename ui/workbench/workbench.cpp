@@ -94,9 +94,19 @@ Workbench::Workbench(QMainWindow& w, WorkspaceContext& context)
     details_ = new QPlainTextEdit;
     details_->setReadOnly(true);
     details_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-    inspector_ = dock("inspector", label("Inspector"), Qt::RightDockWidgetArea, details_);
+    auto* inspection = new QTabWidget;
+    properties_ = new QTreeWidget;
+    properties_->setHeaderLabels({label("Property"), label("Value")});
+    properties_->setRootIsDecorated(true);
+    inspection->addTab(properties_, label("Properties"));
+    inspection->addTab(details_, label("Details"));
+    inspector_ = dock("inspector", label("Inspector"), Qt::RightDockWidgetArea, inspection);
     log_ = new QListWidget;
-    bottom_ = dock("events", label("Activity log"), Qt::BottomDockWidgetArea, log_);
+    auto* bottom = bottom_tabs_ = new QTabWidget;
+    problems_ = new QListWidget;
+    bottom->addTab(log_, label("Activity log"));
+    bottom->addTab(problems_, label("Problems"));
+    bottom_ = dock("events", label("Activity"), Qt::BottomDockWidgetArea, bottom);
     QObject::connect(search_, &QLineEdit::textChanged, &w, [this](const QString& s) {
         filtered_->setFilterFixedString(s);
         tree_->expandAll();
@@ -121,7 +131,9 @@ Workbench::Workbench(QMainWindow& w, WorkspaceContext& context)
         });
     QObject::connect(&context_, &WorkspaceContext::selectionChanged, &w, [this] { locate(); });
     docs_->selected = [this](QString id) {
-        if (auto e = entry(id); e && !restoring_ && active_ != e->area)
+        if (id.startsWith("monitor/") && !restoring_ && active_ != "Monitor")
+            activate("Monitor", false);
+        else if (auto e = entry(id); e && !restoring_ && active_ != e->area)
             activate(e->area, false);
     };
     auto add = [&](QMenu* m, QString name, QKeySequence key, auto fn) {
@@ -296,6 +308,43 @@ void Workbench::project(const studio::Deployment& d) {
 }
 void Workbench::inspect(QString subject, QString evidence, QString detail) {
     details_->setPlainText(subject + "\n" + evidence + "\n\n" + detail);
+    properties_->clear();
+    new QTreeWidgetItem(properties_, {label("Subject"), subject});
+    new QTreeWidgetItem(properties_, {label("Evidence"), evidence});
+    auto value = studio::Json::parse(detail.toStdString(), nullptr, false);
+    if (value.is_discarded() && detail.contains("\n\n"))
+        value = studio::Json::parse(detail.section("\n\n", 1).toStdString(), nullptr, false);
+    if (!value.is_object()) {
+        new QTreeWidgetItem(properties_, {label("Details"), detail.section('\n', 0, 0)});
+        return;
+    }
+    int remaining = 256;
+    std::function<void(QTreeWidgetItem*, const studio::Json&, int)> append =
+        [&](QTreeWidgetItem* parent, const studio::Json& object, int depth) {
+            for (auto it = object.begin(); it != object.end() && remaining > 0; ++it) {
+                --remaining;
+                auto key = object.is_array() ? QString::number(it - object.begin())
+                                             : QString::fromStdString(it.key());
+                auto& field = it.value();
+                auto text = field.is_structured()
+                                ? QString::number(field.size())
+                                : QString::fromStdString(
+                                      field.is_string() ? field.get<std::string>() : field.dump());
+                auto* row = new QTreeWidgetItem(parent, {key, text});
+                if (field.is_structured() && depth < 4)
+                    append(row, field, depth + 1);
+            }
+        };
+    append(properties_->invisibleRootItem(), value, 0);
+}
+void Workbench::operationPanel(QWidget* view) {
+    bottom_tabs_->addTab(view, label("Operations"));
+}
+void Workbench::problem(QString message) {
+    if (problems_->count() >= 512)
+        delete problems_->takeItem(0);
+    problems_->addItem(message);
+    notify(std::move(message));
 }
 void Workbench::notify(QString msg) {
     if (msg.isEmpty())

@@ -93,7 +93,7 @@ class MainWindow final : public QMainWindow {
             fn();
         } catch (const std::exception& e) {
             status_->setText(qs(e.what()));
-            workbench_.notify(qs(e.what()));
+            workbench_.problem(qs(e.what()));
         }
     }
     QVBoxLayout* page(QString id, QString title);

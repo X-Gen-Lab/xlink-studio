@@ -39,6 +39,22 @@ void Documents::add(QString id, QString title, QWidget* w) {
     w->setProperty("documentId", id);
     documents_.insert(id, {title.replace("&", "&&"), w});
 }
+void Documents::openScoped(const QString& id, QString title, std::function<QWidget*()> create) {
+    if (!documents_.contains(id)) {
+        if (std::count_if(documents_.cbegin(), documents_.cend(),
+                          [](const auto& d) { return d.scoped; }) >= 16)
+            throw std::runtime_error("Close an existing session document before opening another.");
+        add(id, std::move(title), create());
+        documents_[id].scoped = true;
+    }
+    open(id);
+}
+void Documents::closeScoped() {
+    for (int p = 0; p < 2; ++p)
+        for (int i = panes_[p]->count() - 1; i >= 0; --i)
+            if (documents_.value(panes_[p]->widget(i)->property("documentId").toString()).scoped)
+                park(p, i);
+}
 int Documents::paneOf(QWidget* w) const {
     for (int i = 0; i < 2; ++i)
         if (panes_[i]->indexOf(w) >= 0)
@@ -69,8 +85,14 @@ void Documents::park(int i, int n) {
     if (!w)
         return;
     panes_[i]->removeTab(n);
-    w->setParent(parking_);
-    w->hide();
+    auto id = w->property("documentId").toString();
+    if (documents_.value(id).scoped) {
+        documents_.remove(id);
+        w->deleteLater();
+    } else {
+        w->setParent(parking_);
+        w->hide();
+    }
     if (!panes_[i]->count() && panes_[1 - i]->count()) {
         panes_[i]->hide();
         active_ = 1 - i;
@@ -116,9 +138,16 @@ QJsonObject Documents::layoutState() const {
     QJsonArray panes;
     for (auto* p : panes_) {
         QJsonArray ids;
-        for (int j = 0; j < p->count(); ++j)
-            ids.append(p->widget(j)->property("documentId").toString());
-        panes.append(QJsonObject{{"ids", ids}, {"index", p->currentIndex()}});
+        int index = 0;
+        for (int j = 0; j < p->count(); ++j) {
+            auto id = p->widget(j)->property("documentId").toString();
+            if (documents_.value(id).scoped)
+                continue;
+            if (j == p->currentIndex())
+                index = ids.size();
+            ids.append(id);
+        }
+        panes.append(QJsonObject{{"ids", ids}, {"index", index}});
     }
     const auto widths = sizes();
     return {{"panes", panes},

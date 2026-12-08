@@ -15,6 +15,9 @@ class Workbench final {
     QTreeView* tree_;
     QStandardItemModel* objects_;
     QPlainTextEdit* details_;
+    QTreeWidget* properties_;
+    QListWidget* problems_;
+    QTabWidget* bottom_tabs_;
     QListWidget* log_;
     QLineEdit* search_;
     QSortFilterProxyModel* filtered_;
@@ -36,9 +39,17 @@ class Workbench final {
     ~Workbench();
     void add(QString id, QWidget* widget);
     void open(QString id);
+    void openScoped(const QString& id, QString title, std::function<QWidget*()> create) {
+        docs_->openScoped(id, std::move(title), std::move(create));
+    }
+    void closeScoped() {
+        docs_->closeScoped();
+    }
     void project(const studio::Deployment&);
     void inspect(QString subject, QString evidence, QString text);
     void notify(QString);
+    void problem(QString);
+    void operationPanel(QWidget* view);
     void freezeHandler(std::function<void()>);
     void finish();
     void save();

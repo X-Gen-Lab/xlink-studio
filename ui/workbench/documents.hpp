@@ -10,6 +10,7 @@ class Documents final : public QSplitter {
     struct Document {
         QString title;
         QWidget* widget;
+        bool scoped{};
     };
     QMap<QString, Document> documents_;
     QTabWidget* panes_[2];
@@ -22,6 +23,8 @@ class Documents final : public QSplitter {
     explicit Documents(QWidget* parent = nullptr);
     void add(QString id, QString title, QWidget* view);
     void open(const QString& id);
+    void openScoped(const QString& id, QString title, std::function<QWidget*()> create);
+    void closeScoped();
     void split(Qt::Orientation);
     void next();
     QString current() const;

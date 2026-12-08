@@ -481,6 +481,7 @@ void MainWindow::showParticipant() {
 void MainWindow::openProject(const Path& file) {
     pending_connection_.reset();
     project_service_.open(file);
+    workbench_.closeScoped();
     const auto& d = project_service_.current();
     sessions_->stopInputs();
     runner_ = std::make_shared<InputRunner>();
