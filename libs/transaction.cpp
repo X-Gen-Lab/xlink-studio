@@ -74,6 +74,13 @@ Json TransactionSnapshot::json() const {
             {"deadline_us", deadline},
             {"finished_us", terminal() ? Json(finished) : Json(nullptr)},
             {"attempts_us", attempts},
+            {"admission_to_first_attempt_us", !attempts.empty() && attempts.front() >= admitted
+                                                  ? Json(attempts.front() - admitted)
+                                                  : Json(nullptr)},
+            {"last_attempt_to_settlement_us",
+             terminal() && !attempts.empty() && finished >= attempts.back()
+                 ? Json(finished - attempts.back())
+                 : Json(nullptr)},
             {"feedback_record", feedback_record ? Json(*feedback_record) : Json(nullptr)},
             {"feedback_frame",
              feedback_frame ? Json{{"can", feedback_frame->can},

@@ -47,6 +47,15 @@ class Host:
             [self.executable, "query", "--session", str(session), "--where", expression,
              "--after", str(after), "--limit", str(limit)], text=True, encoding="utf-8"))
 
+    def diagnostics(self, session, reference=None):
+        args = [self.executable, "analyze", "--session", str(session)]
+        if reference is not None:
+            args += ["--compare", str(reference)]
+        result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8")
+        if result.returncode not in (0, 3):
+            raise RuntimeError(result.stderr.strip())
+        return json.loads(result.stdout)
+
     def replay(self, session, from_us=0):
         return self._records("replay","--session",session,"--from-us",from_us)
 

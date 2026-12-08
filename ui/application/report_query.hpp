@@ -28,7 +28,8 @@ class ReportQuery final : public QObject {
         connect(&worker_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
             auto out = worker_.readAllStandardOutput();
             auto err = worker_.readAllStandardError();
-            bool ok = code == 0 && status == QProcess::NormalExit;
+            bool ok =
+                (code == 0 || (code == 3 && !out.isEmpty())) && status == QProcess::NormalExit;
             if (running_ == revision_ && display)
                 display(ok, QString::fromUtf8(ok ? out : err));
             start();

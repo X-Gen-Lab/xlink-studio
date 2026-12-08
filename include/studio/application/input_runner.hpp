@@ -1,4 +1,5 @@
 #pragma once
+#include "studio/analysis/diagnostics.hpp"
 #include "studio/providers.hpp"
 #include <algorithm>
 #include <atomic>
@@ -13,6 +14,7 @@ class InputRunner {
     uint64_t first_{}, primary_{};
     static constexpr size_t capacity = 2048;
     std::string final_, outcome_;
+    std::optional<LinkTraffic> link_traffic_;
     std::jthread worker_;
 
   public:
@@ -20,6 +22,10 @@ class InputRunner {
     void requestStop() {
         if (worker_.joinable())
             worker_.request_stop();
+    }
+    Json linkReport() const {
+        std::lock_guard lock(mutex_);
+        return link_traffic_ ? link_traffic_->report() : Json::array();
     }
     std::string result() const {
         std::lock_guard lock(mutex_);
@@ -76,6 +82,10 @@ class InputRunner {
     void start(Deployment deployment, std::string source, Path file, Path capture,
                Simulation simulation, uint64_t seek = 0, IngressIdentity ingress = {}) {
         clear();
+        {
+            std::lock_guard lock(mutex_);
+            link_traffic_.emplace(deployment);
+        }
         running = true;
         worker_ = std::jthread([=, this](std::stop_token stop) {
             std::string result = "会话已结束";
@@ -145,6 +155,10 @@ class InputRunner {
                     }
                     if (stop.stop_requested())
                         return false;
+                    {
+                        std::lock_guard lock(mutex_);
+                        link_traffic_->add(frame);
+                    }
                     session.process(frame);
                     return true;
                 };

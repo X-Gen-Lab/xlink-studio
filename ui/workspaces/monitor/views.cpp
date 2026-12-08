@@ -1,3 +1,4 @@
+#include "../../application/report_query.hpp"
 #include "../../workbench/window.hpp"
 #include "default.hpp"
 namespace ui {
@@ -37,12 +38,83 @@ void MainWindow::buildTraffic() {
                          : runner_->failed         ? tr("Faulted")
                          : runner_->running        ? tr("Recording")
                                                    : tr("Stopped"));
+                QStringList estimates;
+                for (const auto& link : runner_->linkReport())
+                    if (link.at("modeled_load_percent").is_number())
+                        estimates << QString("%1 · %2%")
+                                         .arg(link.at("interface").get<unsigned>())
+                                         .arg(link.at("modeled_load_percent").get<double>(), 0, 'f',
+                                              1);
+                value(7, estimates.isEmpty() ? tr("Unknown") : estimates.join(", "));
+                metrics->topLevelItem(7)->setText(
+                    2, estimates.isEmpty() ? tr("No measured utilization")
+                                           : tr("Observed traffic × declared frame cost"));
                 last = context_.session();
                 rx = r;
                 tx = t;
                 stamp = now;
             });
     timer->start(1000);
+    auto* diagnostics = new QTreeWidget;
+    diagnostics->setHeaderLabels({tr("Diagnostic"), tr("Observation"), tr("Session evidence")});
+    auto* reports = new ReportQuery(diagnostics);
+    reports->display = [this, diagnostics](bool ok, QString text) {
+        guard([&] {
+            if (!ok)
+                throw std::runtime_error(text.toStdString());
+            auto result = Json::parse(text.toStdString());
+            diagnostics->clear();
+            for (const char* name : {"links", "flows", "timeline", "comparison"}) {
+                if (!result.contains(name))
+                    continue;
+                auto* group = new QTreeWidgetItem(diagnostics, {tr(name)});
+                const auto& entries = result.at(name);
+                if (!entries.is_array()) {
+                    new QTreeWidgetItem(group, {tr("Compared captures"), qs(entries.dump())});
+                    continue;
+                }
+                for (const auto& row : entries) {
+                    auto* item =
+                        new QTreeWidgetItem(group, {qs(row.value("state", std::string(name))),
+                                                    qs(row.dump()), qs(result.at("source"))});
+                    item->setToolTip(1, qs(row.dump(2)));
+                    if (row.contains("record"))
+                        item->setData(
+                            0, Qt::UserRole,
+                            QVariant::fromValue(qulonglong(row.at("record").get<uint64_t>())));
+                }
+            }
+        });
+    };
+    auto queryDiagnostics = [this, reports](bool compare) {
+        if (viewed_archive_.empty())
+            throw std::runtime_error("Select an input with a capture archive.");
+        QStringList args{"analyze", "--session", qs(viewed_archive_.string())};
+        if (compare) {
+            auto reference = QFileDialog::getExistingDirectory(this, tr("Reference recording"));
+            if (reference.isEmpty())
+                return;
+            args << "--compare" << reference;
+        }
+        reports->run(args);
+    };
+    auto* actions = new QHBoxLayout;
+    actions->addWidget(
+        button(tr("Analyze recording"), [queryDiagnostics] { queryDiagnostics(false); }));
+    actions->addWidget(
+        button(tr("Compare recording…"), [queryDiagnostics] { queryDiagnostics(true); }));
+    overview->addLayout(actions);
+    overview->addWidget(diagnostics);
+    connect(&context_, &WorkspaceContext::scopeChanged, diagnostics, [=] {
+        reports->cancel();
+        diagnostics->clear();
+    });
+    connect(diagnostics, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) {
+        if (auto id = item->data(0, Qt::UserRole); id.isValid()) {
+            workbench_.open("traffic");
+            show_bytes(id.toULongLong());
+        }
+    });
     auto ins = page("traffic", tr("Protocol analyzer"));
     auto split = new QSplitter(Qt::Vertical);
     table_ = new QTableView;

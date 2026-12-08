@@ -2,6 +2,7 @@
 #include "studio/application/input_runner.hpp"
 #include "studio/runtime/session.hpp"
 #include <deque>
+#include <set>
 namespace studio {
 struct SessionNotice {
     std::string id, mode, revision, source, state, detail;
@@ -70,6 +71,7 @@ class SessionCatalog {
     startInput(const Deployment&, std::string, Path, Path, Simulation, uint64_t, IngressIdentity);
     void poll();
     std::vector<SessionNotice> catalog() const;
+    std::set<NodeIdentity> localNodes(const std::string& deploymentDigest) const;
     void stopInputs();
     std::optional<InputView> input(const std::string&) const;
     bool inputsRunning() const;

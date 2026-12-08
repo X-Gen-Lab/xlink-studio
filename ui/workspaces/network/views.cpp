@@ -32,17 +32,30 @@ void MainWindow::buildNetwork() {
     tools->addWidget(mode, 1);
     tools->addWidget(refresh);
     net->addLayout(tools);
-    auto* panels = new QStackedWidget;
+    auto* panels = new QSplitter(Qt::Vertical);
     panels->addWidget(topology);
     auto* report = new QPlainTextEdit;
     report->setReadOnly(true);
     panels->addWidget(report);
+    report->hide();
     net->addWidget(panels);
     auto* reader = new ReportQuery(report);
-    reader->display = [report](bool, QString text) { report->setPlainText(text); };
+    reader->display = [this, report](bool ok, QString text) {
+        report->setPlainText(text);
+        if (ok)
+            guard([&] {
+                auto result = Json::parse(text.toStdString());
+                if (result.at("deployment_digest") == content_digest(viewed_.document))
+                    network_inspector_->overlay(result.at("channel_activity"),
+                                                qs(result.at("origin")));
+            });
+    };
     auto inspect = [=, this] {
         int index = mode->currentIndex();
-        panels->setCurrentIndex(index == 0 ? 0 : 1);
+        report->setVisible(index != 0);
+        network_inspector_->overlay(Json::array(), {});
+        if (viewed_.network)
+            topology->setCurrentIndex(0);
         reader->cancel();
         if (index == 0)
             return;
@@ -60,6 +73,8 @@ void MainWindow::buildNetwork() {
                     args << "--through-us" << QString::number(*time);
                 reader->run(args);
             } else if (index == 2) {
+                network_inspector_->overlay(
+                    Json::array(), {}, sessions_->localNodes(content_digest(viewed_.document)));
                 QStringList rows;
                 for (const auto& session : sessions_->catalog())
                     if (session.revision == content_digest(viewed_.document))
@@ -81,10 +96,12 @@ void MainWindow::buildNetwork() {
     };
     connect(mode, &QComboBox::currentIndexChanged, this, inspect);
     connect(refresh, &QPushButton::clicked, this, inspect);
-    auto invalidate = [=] {
+    auto invalidate = [=, this] {
         reader->cancel();
-        if (mode->currentIndex() == 1)
+        if (mode->currentIndex() == 1) {
+            network_inspector_->overlay(Json::array(), {});
             report->setPlainText(tr("Select Inspect for the current session and time."));
+        }
     };
     connect(&context_, &WorkspaceContext::scopeChanged, this, invalidate);
     connect(&context_, &WorkspaceContext::timeChanged, this, invalidate);

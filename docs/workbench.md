@@ -55,3 +55,11 @@ interaction-profile 测量虚拟输入期间实际文档激活与重绘。studio
 ## 多会话文档
 
 在 Sessions 中选择 Observer、Simulator 或 Replay 行，使用 Open session Traffic 或 Open session Scope 打开独立文档。相同部署、会话和类型会复用原标签。不同会话可分屏，分别筛选报文、选择信号、冻结与测量。表内的缺口数属于当前文档的订阅游标。关闭标签会释放其显示订阅，采集继续。最多同时打开 16 个会话文档，刚结束的四个输入可重新打开。布局只保存通用文档，重启后需显式连接。
+
+## 通信诊断
+
+Monitor 的 Overview 支持按会话分析与对比。Flow 的到达周期使用当前采集时钟，峰峰抖动取最近 1,024 个有效间隔的最大值与最小值之差。采集缺口会切断连续性。Timeline 保留最近 256 条语义事件，列出更早事件数和原始记录引用。归档保留完整输入。两个会话使用相同部署指纹时，比较同接口、链路代次、Flow 的周期中位数；跨会话时钟关系始终单独表达。
+
+Network 可在声明图上叠加指定时刻之前的观测流量，边的提示包含原始记录号。Local runtime 标出当前 Host 实际装配的本地身份。Capture 链路吞吐仅统计接收记录。具有完整通道映射和部署帧耗时上界时才显示负载模型，硬件实测负载仍需独立输入。
+
+CLI 使用 `xlink-cli analyze --session CURRENT --compare REFERENCE`，Python 使用 `Host.diagnostics(current, reference)`。事务快照列出从接纳到首个尝试、从最后一次尝试到本地结算的时长。Stream 速率按本次装配后新增的连续前缀和 Host 单调时间计算，恢复前已确认的前缀会扣除。

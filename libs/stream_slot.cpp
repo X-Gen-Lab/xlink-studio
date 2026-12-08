@@ -78,6 +78,7 @@ void StreamSlot::start(uint64_t session, uint64_t transfer, TransferRequest req,
     row_.stream = id;
     row_.service = service_.id;
     row_.total = object_size;
+    row_.started_us = steady_us();
     row_.max_block = service_.max_block;
     row_.incoming = receiver_;
     row_.paused = paused;
@@ -128,6 +129,7 @@ void StreamSlot::collect() {
                     "assemble SDK Stream runtime");
             initialized_ = true;
             row_.state = "armed";
+            row_.resume_offset = result.offset;
             if (receiver_)
                 row_.durable = result.offset;
             else {
@@ -242,12 +244,16 @@ void StreamSlot::advance(const xlink_stream_progress_t& p) {
     }
 }
 void StreamSlot::update(const xlink_stream_progress_t& p, MonoTime now) {
+    auto previous = receiver_ ? row_.accepted : row_.peer_confirmed.value_or(row_.resume_offset);
     row_.credit = p.limit;
     if (receiver_)
         row_.accepted = p.next;
     else if (p.phase != XLINK_STREAM_IDLE && p.phase != XLINK_STREAM_OPENING &&
              (p.phase != XLINK_STREAM_STOPPED || row_.peer_confirmed))
         row_.peer_confirmed = p.next;
+    auto prefix = receiver_ ? row_.accepted : row_.peer_confirmed.value_or(row_.resume_offset);
+    if (prefix > previous && prefix > row_.resume_offset)
+        row_.progress_us = now;
     static constexpr const char* names[] = {"armed",     "opening",  "active",
                                             "finishing", "finished", "stopped"};
     row_.state = names[p.phase];

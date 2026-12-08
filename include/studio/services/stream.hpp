@@ -26,6 +26,8 @@ struct TransferSnapshot {
     std::optional<RecordRef> feedback_record;
     bool incoming{}, paused{}, verified{}, fin_ack{};
     std::string state, error;
+    uint64_t started_us{}, progress_us{};
+    uint32_t resume_offset{};
     Json json() const;
 };
 Json inspect_transfer_manifest(const Path&);

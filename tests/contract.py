@@ -210,6 +210,30 @@ class Contracts(unittest.TestCase):
         self.assertEqual(report["outstanding_requests"],0)
         self.assertEqual(report["flows"][1]["request_to_response"]["observations"],4)
         self.assertEqual(report["flows"][0]["arrival_interval"]["p50_us"],10000)
+    def test_scoped_diagnostics_comparison(self):
+        slow, fast = self.dir / "slow", self.dir / "fast"
+        for target, period in [(slow, 10000), (fast, 5000)]:
+            self.run_cli("simulate", "--capture", target, "--count", "300", "--period-us", str(period), "--summary")
+        report = json.loads(subprocess.check_output(
+            [CLI, "analyze", "--session", fast, "--compare", slow], text=True))
+        self.assertEqual(report["flows"][0]["arrival_interval"]["window_peak_to_peak_us"], 0)
+        self.assertEqual(report["links"][0]["observed_frames_per_s"], 200)
+        self.assertIsNone(report["links"][0]["measured_bus_load_percent"])
+        self.assertIsNone(report["links"][0]["modeled_load_percent"])
+        self.assertEqual(len(report["timeline"]), 256)
+        self.assertEqual(report["timeline_older_entries"], 44)
+        self.assertEqual(report["timeline"][-1]["source_records"], [300])
+        diff = report["comparison"]
+        self.assertTrue(diff["same_deployment"])
+        self.assertNotEqual(diff["reference_session"], diff["current_session"])
+        self.assertEqual(diff["matched_flows"][0]["median_interval_delta_us"], -5000)
+        other = self.dir / "other"
+        self.run_cli("simulate", "--project", ROOT / "examples/two-domain.json", "--capture", other, "--summary")
+        diff = json.loads(subprocess.check_output(
+            [CLI, "analyze", "--session", fast, "--compare", other], text=True))["comparison"]
+        self.assertFalse(diff["same_deployment"])
+        self.assertEqual(diff["matched_flows"], [])
+
     def test_multi_interface_capture_and_replay(self):
         project = ROOT / "examples/two-domain.json"
         folder = self.dir / "multi.xcap"

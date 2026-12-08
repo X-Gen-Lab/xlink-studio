@@ -190,6 +190,15 @@ std::vector<SessionNotice> SessionCatalog::catalog() const {
     }
     return rows;
 }
+std::set<NodeIdentity> SessionCatalog::localNodes(const std::string& digest) const {
+    std::lock_guard lock(guard_);
+    std::set<NodeIdentity> result;
+    for (const auto& [id, active] : active_)
+        if (active.digest == digest && active.port.local_node &&
+            host_.inspect(id).state == SessionState::Running)
+            result.insert(*active.port.local_node);
+    return result;
+}
 Json SessionCatalog::operations() {
     std::lock_guard lock(guard_);
     Json out = history_;

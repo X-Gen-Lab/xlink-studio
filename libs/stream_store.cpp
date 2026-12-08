@@ -322,28 +322,36 @@ void export_verified_object(const Path& manifest, const Path& destination) {
     std::filesystem::create_hard_link(file, destination);
 }
 Json TransferSnapshot::json() const {
-    return {{"transfer_id", transfer},
-            {"protocol_stream_id", stream},
-            {"session", session},
-            {"service", service},
-            {"role", incoming ? "receiver" : "sender"},
-            {"state", state},
-            {"diagnostic", error},
-            {"paused", paused},
-            {"source_read", incoming ? Json(nullptr) : Json(source_read)},
-            {"locally_queued", incoming ? Json(nullptr) : Json(locally_queued)},
-            {"peer_confirmed", peer_confirmed ? Json(*peer_confirmed) : Json(nullptr)},
-            {"accepted_prefix", incoming ? Json(accepted) : Json(nullptr)},
-            {"durable_offset", durable ? Json(*durable) : Json(nullptr)},
-            {"feedback_record",
-             feedback_record ? Json{{"record", feedback_record->record},
-                                    {"interface", feedback_record->ingress.interface},
-                                    {"link_generation", feedback_record->ingress.link_generation}}
-                             : Json(nullptr)},
-            {"total", total},
-            {"credit_limit", credit},
-            {"max_block", max_block},
-            {"verified_local", verified},
-            {"fin_ack_received", fin_ack}};
+    auto prefix = incoming ? accepted : peer_confirmed.value_or(resume_offset);
+    auto elapsed = progress_us > started_us ? progress_us - started_us : 0;
+    return {
+        {"transfer_id", transfer},
+        {"resume_offset", resume_offset},
+        {"progress_elapsed_us", elapsed ? Json(elapsed) : Json(nullptr)},
+        {"prefix_bytes_per_s", elapsed && prefix > resume_offset
+                                   ? Json(double(prefix - resume_offset) * 1e6 / double(elapsed))
+                                   : Json(nullptr)},
+        {"protocol_stream_id", stream},
+        {"session", session},
+        {"service", service},
+        {"role", incoming ? "receiver" : "sender"},
+        {"state", state},
+        {"diagnostic", error},
+        {"paused", paused},
+        {"source_read", incoming ? Json(nullptr) : Json(source_read)},
+        {"locally_queued", incoming ? Json(nullptr) : Json(locally_queued)},
+        {"peer_confirmed", peer_confirmed ? Json(*peer_confirmed) : Json(nullptr)},
+        {"accepted_prefix", incoming ? Json(accepted) : Json(nullptr)},
+        {"durable_offset", durable ? Json(*durable) : Json(nullptr)},
+        {"feedback_record",
+         feedback_record ? Json{{"record", feedback_record->record},
+                                {"interface", feedback_record->ingress.interface},
+                                {"link_generation", feedback_record->ingress.link_generation}}
+                         : Json(nullptr)},
+        {"total", total},
+        {"credit_limit", credit},
+        {"max_block", max_block},
+        {"verified_local", verified},
+        {"fin_ack_received", fin_ack}};
 }
 } // namespace studio

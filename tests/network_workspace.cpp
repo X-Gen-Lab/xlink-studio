@@ -25,6 +25,22 @@ int main(int argc, char** argv) {
         auto tip = model->index(0, 0, model->index(1, 0)).data(Qt::ToolTipRole).toString();
         if (!tip.contains("mapping_generation") || !tip.contains("bound_us"))
             return 5;
+        auto& ch = d.network->channels.begin()->second;
+        w.overlay(studio::Json::array({{{"channel", ch.id},
+                                        {"interface", ch.interface},
+                                        {"link_generation", ch.link_generation},
+                                        {"frames", 7},
+                                        {"last_record", 42}}}),
+                  "simulation");
+        bool anchored = false;
+        for (auto* item : graph->scene()->items())
+            anchored |= item->toolTip().contains("last_record");
+        if (!anchored)
+            return 8;
+        w.overlay(studio::Json::array(), {});
+        for (auto* item : graph->scene()->items())
+            if (item->toolTip().contains("last_record"))
+                return 9;
         w.setProject(studio::Deployment::example());
         if (w.isVisible() || model->rowCount() != 0)
             return 6;

@@ -11,6 +11,9 @@ class NetworkInspector final : public QWidget {
     QGraphicsView* view_;
     QTreeView* paths_;
     QStandardItemModel* model_;
+    Json channel_activity_ = Json::array();
+    QString activity_source_;
+    std::set<NodeIdentity> local_nodes_;
     void select();
     void fit();
 
@@ -23,5 +26,6 @@ class NetworkInspector final : public QWidget {
     void setProject(const Deployment&);
     std::function<void(studio::NodeIdentity)> selectNode;
     void highlight(studio::NodeIdentity);
+    void overlay(Json channels, QString origin, std::set<NodeIdentity> local = {});
 };
 } // namespace ui

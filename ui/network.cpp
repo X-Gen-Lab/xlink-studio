@@ -52,6 +52,9 @@ NetworkInspector::NetworkInspector(QWidget* parent) : QWidget(parent) {
     connect(service_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { select(); });
 }
 void NetworkInspector::setProject(const Deployment& d) {
+    channel_activity_.clear();
+    activity_source_.clear();
+    local_nodes_.clear();
     plan_ = d.network;
     {
         QSignalBlocker quiet(service_);
@@ -61,6 +64,12 @@ void NetworkInspector::setProject(const Deployment& d) {
                 service_->addItem(QString::fromStdString(r.name), id);
     }
     setVisible(bool(plan_));
+    select();
+}
+void NetworkInspector::overlay(Json channels, QString origin, std::set<NodeIdentity> local) {
+    channel_activity_ = std::move(channels);
+    activity_source_ = std::move(origin);
+    local_nodes_ = std::move(local);
     select();
 }
 void NetworkInspector::select() {
@@ -156,7 +165,21 @@ void NetworkInspector::select() {
         auto* line = scene_->addLine(QLineF(a, b), pen);
         line->setToolTip(
             tr("通道 %1 · 接口 %2 · 映射代次 %3").arg(id).arg(c.interface).arg(c.generation));
-        auto label = scene_->addSimpleText(c.fd ? "FD" : "Classic");
+        QString annotation = c.fd ? "FD" : "Classic";
+        uint64_t frames{};
+        for (const auto& row : channel_activity_)
+            if (row.at("channel") == id && row.at("interface") == c.interface &&
+                row.at("link_generation") == c.link_generation) {
+                frames += row.at("frames").get<uint64_t>();
+                line->setToolTip(line->toolTip() + "\n" + QString::fromStdString(row.dump()));
+            }
+        if (!activity_source_.isEmpty()) {
+            annotation += frames ? QString(" · %1 %2").arg(activity_source_).arg(frames)
+                                 : tr(" · unobserved");
+            if (frames)
+                line->setPen(QPen(QColor("#60A5FA"), 4));
+        }
+        auto label = scene_->addSimpleText(annotation);
         label->setBrush(fg);
         label->setPos((a + b) / 2 - QPointF(15, 21));
     }
@@ -178,6 +201,10 @@ void NetworkInspector::select() {
         label->setPos(
             pos - QPointF(label->boundingRect().width() / 2, label->boundingRect().height() / 2));
         box->setToolTip(tr("Declared generation %1").arg(s.generation));
+        if (local_nodes_.contains(NodeIdentity{id.first, id.second, s.generation})) {
+            box->setPen(QPen(QColor("#14B8A6"), 4));
+            label->setText(label->text() + tr(" · Local runtime"));
+        }
     }
     scene_->setSceneRect(scene_->itemsBoundingRect().adjusted(-12, -12, 12, 12));
     fit();

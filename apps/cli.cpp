@@ -1,6 +1,7 @@
-#include "studio/deployment/sdk_manifest.hpp"
 #include "session_cli.hpp"
+#include "studio/analysis/diagnostics.hpp"
 #include "studio/analysis/query.hpp"
+#include "studio/deployment/sdk_manifest.hpp"
 #include "studio/providers.hpp"
 #include "studio/runtime/network.hpp"
 #include "studio/services/lab.hpp"
@@ -87,7 +88,7 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
                     [--isolation-ref REFERENCE --generation-store FILE] [--echo-service ID] [--accept-event ID] [--capture NEW_DIRECTORY]
   xlink-cli can-devices [--plugin NAME]
   xlink-cli sdk-deployment --manifest FILE
-  xlink-cli analyze --session DIR
+  xlink-cli analyze --session DIR [--compare REFERENCE_DIR]
   xlink-cli pcapng --session DIR > capture.pcapng
   xlink-cli providers
   xlink-cli example
@@ -115,8 +116,14 @@ int main(int argc, char** argv) {
         }
         if (cmd == "analyze") {
             auto path = args.take("--session");
+            auto reference = args.take("--compare");
             args.done();
             auto report = analyze(path);
+            if (!reference.empty()) {
+                auto previous = analyze(reference);
+                report["comparison"] = compare_diagnostics(report, previous);
+                report["comparison"]["reference_complete"] = previous.at("complete");
+            }
             std::cout << report.dump(2) << "\n";
             return report["complete"] == true ? 0 : 3;
         }

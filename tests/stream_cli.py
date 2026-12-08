@@ -75,6 +75,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 done=wait(send,lambda s:s["state"]=="finished")
                 stored=wait(recv,lambda s:s["verified_local"] and s["state"]=="finished")
                 assert done["fin_ack_received"] and done["peer_confirmed"]==len(payload)
+                assert done["resume_offset"] == 256 and done["progress_elapsed_us"] > 0
+                assert abs(done["prefix_bytes_per_s"] * done["progress_elapsed_us"] / 1e6 - (len(payload)-256)) < 0.001
                 assert not done["verified_local"] and done["durable_offset"]==256
                 assert stored["durable_offset"]==len(payload) and stored["peer_confirmed"] is None
     def manifest(path):
