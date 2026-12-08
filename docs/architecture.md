@@ -2,6 +2,10 @@
 
 当前领域模型及新录制合同见 [S1 多接口领域模型与 XCAPv3](domain-model.md)。下文的单接口布局记录了 S0 基线。
 
+## SDK 3.0 装配
+
+Studio 0.12 的 Observer、Participant、可靠事务与对象流通过 SDK 3.0 Runtime 装配。独立 Router 和 Gateway 继续由各自的公共组件推进。应用端共用会话能力查询和操作证据视图。工程可绑定官方 Manifest 与资源报告。具体合同和历史读取见 [迁移说明](sdk3-migration.md)。
+
 ## 依赖和所有权
 
 桌面、CLI 与 Python SDK 是入口。Session 负责输入顺序与采集分流，Engine 单所有者推进 SDK。部署保存不可变快照，帧及字段均有独立生命周期。采集线程持有帧副本，Qt 定时消费有界队列。CLI 和离线测试可以完全脱离 Qt 运行。

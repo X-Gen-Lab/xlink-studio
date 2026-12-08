@@ -17,7 +17,7 @@ ctest --test-dir build --output-on-failure
 ./build/xlink-studio
 ```
 
-`-DSTUDIO_GUI=OFF` 生成无界面工具。已安装的 SDK 可直接通过 `CMAKE_PREFIX_PATH` 使用。SDK 提交固定为 `4c02983a99954e30453d18a4f8bb531def646fd2`。原有 `build-sdk` 使用旧版本时，指定新的 `--work build-sdk-2.3`，并将 CMake 前缀指向相应的 `install` 目录。
+`-DSTUDIO_GUI=OFF` 生成无界面工具。已安装的 SDK 可直接通过 `CMAKE_PREFIX_PATH` 使用。SDK 提交固定为 `9b788ff74d418c78e49a462bdba0dd1d674ccd4d`。原有 `build-sdk` 使用旧版本时，指定新的 `--work build-sdk-3`，并将 CMake 前缀指向相应的 `install` 目录。
 
 [四层工程样例](examples/chassis/chassis.xlink.json) 通过 SHA-256 引用类型定义、端点合同、设备 Profile 和部署清单。打开时校验版本、内容和端点方向；采集归档完整快照。GUI 资源树按已声明的 Device、Runtime、Node、Endpoint 分组。
 

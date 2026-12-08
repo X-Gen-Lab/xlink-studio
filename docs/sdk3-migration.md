@@ -20,6 +20,10 @@ Studio 在同一个会话所有者线程上推进已装配的 SDK 实例。每�
 
 当前 SDK 的官方 Studio 投影覆盖部分受信的单跳 CAN Flow。示例工程中的本地 Flow 保留在 Manifest，原生生成角色用上游夹具执行。Studio 的现有静态多跳、网关和动态对象流继续通过 Studio 工程开放。当前包中，未投影的 SDK 3 部署以及 UART/UDP 协议承载只能查看其声明，UART/UDP 原始观测沿用 Provider。端到端保护、可信源龄及远端部署需要产品合同和独立验证。
 
+## 会话查询
+
+会话 JSONL 的 `capabilities` 命令提供能力、接口、绑定和不可用原因。`operations` 返回事务和对象流的统一视图，其中会话、部署摘要、操作类型和操作 ID 共同构成身份。本地结算、对端反馈、持久前缀和对象校验采用独立证据。Qt 的 Operations 与 Python 的 `operation_history()` 使用同一 Host 投影。
+
 ## 复验
 
 ```sh

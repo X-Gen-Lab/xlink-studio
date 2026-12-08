@@ -62,6 +62,7 @@ struct Binding {
 };
 class Runtime {
     const SessionConfig config_;
+    const std::string deployment_digest_;
     const OpenPort open_port_;
     const OpenWait open_wait_;
     mutable std::mutex guard_;
@@ -469,8 +470,8 @@ class Runtime {
 
   public:
     Runtime(SessionId id, SessionConfig cfg, OpenPort open, OpenWait wait)
-        : config_(std::move(cfg)), open_port_(std::move(open)), open_wait_(std::move(wait)),
-          tickets_{id} {
+        : config_(std::move(cfg)), deployment_digest_(content_digest(config_.deployment.get().document)),
+          open_port_(std::move(open)), open_wait_(std::move(wait)), tickets_{id} {
         snapshot_.id = id;
         if (config_.routing && !config_.transactions)
             throw std::invalid_argument("router requires explicit isolation and storage");
@@ -799,15 +800,14 @@ class Runtime {
     std::vector<OperationView> operations() {
         return invoke([this] {
             std::vector<OperationView> rows;
-            auto deployment = content_digest(config_.deployment.get().document);
             for (const auto& [id, row] : book_.rows)
-                rows.push_back({row, deployment});
+                rows.push_back({row, deployment_digest_});
             auto transfers = final_streams_;
             for (const auto& [id, slot] : streams_)
                 if (slot->snapshot().transfer)
                     transfers.insert_or_assign(slot->snapshot().transfer, slot->snapshot());
             for (const auto& [id, row] : transfers)
-                rows.push_back({row, deployment});
+                rows.push_back({row, deployment_digest_});
             return rows;
         }, true);
     }
@@ -841,7 +841,7 @@ class Runtime {
                             service.kind == "EVENT" ? Kind::EventSubmit : Kind::StreamTransfer;
                 auto lane = services_.find(service.id);
                 bool active = lane != services_.end() &&
-                              (kind == Kind::StreamTransfer || lane->second->canSubmit());
+                              (kind == Kind::StreamTransfer ? lane->second->canTransfer() : lane->second->canSubmit());
                 rows.push_back({kind, active ? State::Authorized : State::Unavailable,
                                 active ? Origin::LocalRuntime : Origin::Deployment,
                                 active ? "Scoped service on an open Participant." :

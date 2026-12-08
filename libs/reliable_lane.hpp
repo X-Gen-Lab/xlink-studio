@@ -97,6 +97,7 @@ class ReliableLane {
         return *stream_;
     }
     bool canSubmit() const { return bound_ && !server_ && !retired_; }
+    bool canTransfer() const { return bound_ && stream_ && !retired_; }
     void submit(OperationId, Bytes, MonoTime, std::string);
     void cancel(const TransactionSnapshot&);
     void feed(const Frame&);
