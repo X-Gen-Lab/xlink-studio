@@ -40,7 +40,7 @@ QVBoxLayout* MainWindow::page(QString id, QString title) {
     return box;
 }
 void MainWindow::projection(const Deployment& d) {
-    context_.bind(qs(content_digest(d.document)), qs(current_input_));
+    context_.bind(qs(content_digest(d.document)), qs(browser_.view().id));
     signal_store_.clear();
     viewed_ = d;
     filter_->project(&viewed_);
@@ -100,7 +100,7 @@ void MainWindow::projection(const Deployment& d) {
         network_->resizeColumnToContents(i);
 }
 void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64_t seek,
-                        std::optional<InterfaceId> binding) {
+                        std::optional<InterfaceId> binding, const Path& replay) {
     IngressIdentity ingress;
     if (source != "virtual" && source != "replay" && !d.legacy_input) {
         auto id = binding.value_or(d.interfaces.front().id);
@@ -117,23 +117,11 @@ void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64
         }
         ingress = d.ingress(id);
     }
-    auto dest = source == "replay" ? Path{} : sessions_->pendingCapture();
-    auto previous = runner_;
-    const bool replacing = source == "replay" && source_ == "replay" && viewed_archive_ == replay_;
-    auto started = sessions_->startInput(d, source, replay_, dest, sim, seek, ingress);
-    if (replacing)
-        previous->requestStop();
-    auto view = sessions_->input(started.first);
-    if (view)
-        showInput(*view);
+    showInput(browser_.open(d, source, sim, seek, ingress, replay));
 }
 void MainWindow::showInput(const InputView& view) {
     setInputMode(false);
-    runner_ = view.worker;
-    current_input_ = view.id;
-    source_ = view.source;
-    viewed_archive_ = view.archive;
-    replay_ = source_ == "replay" ? view.archive : Path{};
+    browser_.select(view);
     traffic_.clear();
     last_omitted_ = driver_gaps_ = protocol_gaps_ = 0;
     fields_->clear();
@@ -141,8 +129,8 @@ void MainWindow::showInput(const InputView& view) {
     selected_ = nullptr;
     lookup_.invalidate();
     projection(*view.deployment);
-    connection_->setText(qs(source_ + " / " + view.deployment->link_label()));
-    status_->setText(tr("Running"));
+    connection_->setText(qs(browser_.view().source + " / " + view.deployment->link_label()));
+    status_->setText(view.worker->running ? tr("Running") : qs(view.worker->result()));
 }
 void MainWindow::start_sim() {
     Simulation sim;
@@ -155,9 +143,9 @@ void MainWindow::open_replay() {
     auto folder = QFileDialog::getExistingDirectory(this, "打开采集会话");
     if (folder.isEmpty())
         return;
-    replay_ = path(folder);
-    Replay test(replay_);
-    launch("replay", test.deployment());
+    auto replay = path(folder);
+    Replay test(replay);
+    launch("replay", test.deployment(), {}, 0, {}, replay);
     workbench_.open("replay");
 }
 void MainWindow::show_bytes(uint64_t id, int start, int length) {
@@ -166,11 +154,11 @@ void MainWindow::show_bytes(uint64_t id, int start, int length) {
         renderBytes(*frame, start, length);
         return;
     }
-    if (viewed_archive_.empty()) {
+    if (browser_.view().archive.empty()) {
         bytes_->setPlainText(tr("Record has left the live cache. No archive was configured."));
         return;
     }
-    lookup_.request(viewed_archive_, id, start, length);
+    lookup_.request(browser_.view().archive, id, start, length);
     bytes_->setPlainText(tr("Reading capture…"));
     pollLookup();
 }
@@ -270,13 +258,13 @@ void MainWindow::drain() {
     }
     std::deque<Observation> batch;
     std::string note;
-    runner_->drain(batch, note);
-    if (last_omitted_ != runner_->omitted) {
+    browser_.view().worker->drain(batch, note);
+    if (last_omitted_ != browser_.view().worker->omitted) {
         signal_store_.gap();
         scope_->gap();
         for (auto* chart : pinned_)
             chart->gap();
-        last_omitted_ = runner_->omitted;
+        last_omitted_ = browser_.view().worker->omitted;
     }
     for (auto& o : batch) {
         signal_store_.append(o);
@@ -316,10 +304,10 @@ void MainWindow::drain() {
     }
     counters_->setText(
         tr("RX %1 · Driver gaps %2 · Protocol gaps %3 · UI queue %4 · Cache evictions %5")
-            .arg(runner_->seen.load())
+            .arg(browser_.view().worker->seen.load())
             .arg(driver_gaps_)
             .arg(protocol_gaps_)
-            .arg(runner_->omitted.load())
+            .arg(browser_.view().worker->omitted.load())
             .arg(traffic_.evictions));
 }
 MainWindow::MainWindow() {
@@ -346,12 +334,13 @@ bool MainWindow::multi_interface_self_test(const Path& project) {
     launch("virtual", d);
     QElapsedTimer t;
     t.start();
-    while (runner_->running && t.elapsed() < 5000) {
+    while (browser_.view().worker->running && t.elapsed() < 5000) {
         QApplication::processEvents();
         QThread::msleep(5);
     }
     drain();
-    if (runner_->running || network_->topLevelItemCount() != 2 || device_rows_.size() != 4)
+    if (browser_.view().worker->running || network_->topLevelItemCount() != 2 ||
+        device_rows_.size() != 4)
         return false;
     std::set<InterfaceId> decoded;
     for (int i = 0; i < traffic_.rowCount(); ++i) {
@@ -366,7 +355,7 @@ bool MainWindow::self_test() {
     start_sim();
     QElapsedTimer t;
     t.start();
-    while (runner_->running && t.elapsed() < 5000) {
+    while (browser_.view().worker->running && t.elapsed() < 5000) {
         QApplication::processEvents();
         QThread::msleep(5);
     }
@@ -460,15 +449,13 @@ void MainWindow::showParticipant() {
     if (!connected_ || !participant_.id())
         return;
     const auto& choice = *connected_;
-    runner_ = std::make_shared<InputRunner>();
-    current_input_ = "participant/" + std::to_string(participant_.id());
-    viewed_archive_.clear();
+    browser_.offline("participant/" + std::to_string(participant_.id()),
+                     choice.source.toStdString());
     lookup_.invalidate();
     traffic_.clear();
     fields_->clear();
     bytes_->clear();
     projection(project_);
-    source_ = choice.source.toStdString();
     connection_->setText(tr("Participant · %1").arg(choice.source));
     can_->setText(QString("0x%1").arg(choice.can, 0, 16));
     fd_->setChecked(choice.fd);
@@ -484,15 +471,11 @@ void MainWindow::openProject(const Path& file) {
     workbench_.closeScoped();
     const auto& d = project_service_.current();
     sessions_->stopInputs();
-    runner_ = std::make_shared<InputRunner>();
-    current_input_.clear();
-    viewed_archive_.clear();
+    browser_.offline();
     lookup_.invalidate();
     releaseRaw();
     setInputMode(true);
     sessions_->armCapture({});
-    source_.clear();
-    replay_.clear();
     editor_->load(d);
     transactions_->projectChanged();
     streams_->projectChanged();
@@ -538,11 +521,11 @@ bool MainWindow::measureInteraction(const Path& file, QString output) {
         {"p50_ms", elapsed[elapsed.size() / 2]},
         {"p95_ms", p95},
         {"max_ms", elapsed.back()},
-        {"observed_input", runner_->seen.load()},
-        {"ui_drops", runner_->omitted.load()},
+        {"observed_input", browser_.view().worker->seen.load()},
+        {"ui_drops", browser_.view().worker->omitted.load()},
         {"reference_target_ms", 100},
         {"p95_within_target", p95 <= 100}};
-    runner_->requestStop();
+    browser_.view().worker->requestStop();
     QSaveFile out(output);
     auto bytes = QByteArray::fromStdString(report.dump(2));
     return out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit();
@@ -592,8 +575,9 @@ void MainWindow::buildToolbar() {
     action(QObject::tr("Open recording"), [&] { open_replay(); });
     action(QObject::tr("Stop"), [&] {
         pending_connection_.reset();
-        runner_->requestStop();
-        if (connected_ && current_input_ == "participant/" + std::to_string(participant_.id())) {
+        browser_.view().worker->requestStop();
+        if (connected_ &&
+            browser_.view().id == "participant/" + std::to_string(participant_.id())) {
             releaseRaw();
             setInputMode(true);
         }

@@ -75,6 +75,12 @@ int main(int argc, char** argv) {
                     other.rows.size() == 1 && batch.rows.front() == other.rows.front() &&
                     first == second + 2,
                 "bounded independent observation cursors");
+        uint64_t wholeCursor{};
+        auto whole = shortRun.second->read(wholeCursor, 2048);
+        auto timing = observed_flow_intervals(whole.rows, observed);
+        require(timing.size() == 1 && timing[0]["decoded"] == 2048 &&
+                    timing[0]["arrival_interval"]["p50_us"] == 1,
+                "retained live period comparison");
         const auto& sampleFlow = observed.flows.front();
         auto iface = observed.interfaces.front().id;
         PortConfig tx{"sample-source", observed.ingress(iface), PortMode::Participant,

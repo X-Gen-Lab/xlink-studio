@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
         SessionCatalog catalog;
         auto d = Deployment::example();
         Simulation sim;
-        sim.count = 1000;
+        sim.count = 50000;
         sim.period_us = 1000;
         auto a = catalog.startInput(d, "virtual", {}, {}, sim, 0, {});
         auto b = catalog.startInput(d, "virtual", {}, {}, sim, 0, {});

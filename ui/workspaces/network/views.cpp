@@ -61,14 +61,14 @@ void MainWindow::buildNetwork() {
             return;
         try {
             if (index == 1) {
-                if (viewed_archive_.empty()) {
+                if (browser_.view().archive.empty()) {
                     report->setPlainText(
                         tr("Select a recorded session to inspect channel activity."));
                     return;
                 }
                 report->setPlainText(tr("Reading capture…"));
                 QStringList args{"topology", "--session",
-                                 QString::fromStdString(viewed_archive_.string())};
+                                 QString::fromStdString(browser_.view().archive.string())};
                 if (auto time = context_.time())
                     args << "--through-us" << QString::number(*time);
                 reader->run(args);

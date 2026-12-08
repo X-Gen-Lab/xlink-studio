@@ -8,16 +8,17 @@ void MainWindow::buildSessions() {
     rep->addWidget(button(QObject::tr("Open session directory…"), [&] { open_replay(); }));
     rate_ = new QComboBox;
     rate_->addItems({"1×", "2×", "4×", "8×"});
-    connect(rate_, &QComboBox::currentIndexChanged, this, [&](int i) { runner_->speed = 1u << i; });
+    connect(rate_, &QComboBox::currentIndexChanged, this,
+            [&](int i) { browser_.view().worker->speed = 1u << i; });
     rep->addWidget(rate_);
     rep->addWidget(button(QObject::tr("Pause / resume"), [&] {
-        if (source_ == "replay")
-            runner_->paused = !runner_->paused.load();
+        if (browser_.view().source == "replay")
+            browser_.view().worker->paused = !browser_.view().worker->paused.load();
     }));
     rep->addWidget(button(QObject::tr("Single step"), [&] {
-        if (source_ == "replay") {
-            runner_->paused = true;
-            ++runner_->steps;
+        if (browser_.view().source == "replay") {
+            browser_.view().worker->paused = true;
+            ++browser_.view().worker->steps;
         }
     }));
     seek_ = new QSpinBox;
@@ -25,9 +26,10 @@ void MainWindow::buildSessions() {
     seek_->setSuffix(" ms");
     rep->addWidget(seek_);
     rep->addWidget(button(QObject::tr("Rebuild and seek"), [&] {
-        if (!replay_.empty()) {
-            Replay r(replay_);
-            launch("replay", r.deployment(), {}, uint64_t(seek_->value()) * 1000);
+        if (browser_.view().source == "replay") {
+            Replay r(browser_.view().archive);
+            launch("replay", r.deployment(), {}, uint64_t(seek_->value()) * 1000, {},
+                   browser_.view().archive);
         }
     }));
     session_list_ =
@@ -80,12 +82,12 @@ void MainWindow::buildSessions() {
     auto offset = std::make_shared<std::streamoff>(0);
     auto complete = std::make_shared<bool>(false);
     connect(review, &QPushButton::clicked, this, [=, this] {
-        if (source_ != "replay" || viewed_archive_.empty()) {
+        if (browser_.view().source != "replay" || browser_.view().archive.empty()) {
             status_->setText(tr("Open a recorded session."));
             return;
         }
-        if (*selected != viewed_archive_ || *revision != context_.revision() || *complete) {
-            *selected = viewed_archive_;
+        if (*selected != browser_.view().archive || *revision != context_.revision() || *complete) {
+            *selected = browser_.view().archive;
             *revision = context_.revision();
             *offset = 0;
             *complete = false;
@@ -138,8 +140,8 @@ void MainWindow::buildSessions() {
                 return;
             }
             auto page = result->get();
-            if (*revision != context_.revision() || *selected != viewed_archive_ ||
-                source_ != "replay")
+            if (*revision != context_.revision() || *selected != browser_.view().archive ||
+                browser_.view().source != "replay")
                 return;
             *offset = page.at("next").get<int64_t>();
             *complete = page.at("complete");
@@ -158,8 +160,8 @@ void MainWindow::buildSessions() {
     connect(&context_, &WorkspaceContext::scopeChanged, events, &QTreeWidget::clear);
     connect(events, &QTreeWidget::itemActivated, this, [=, this](QTreeWidgetItem* item) {
         guard([&] {
-            if (*revision != context_.revision() || *selected != viewed_archive_ ||
-                source_ != "replay")
+            if (*revision != context_.revision() || *selected != browser_.view().archive ||
+                browser_.view().source != "replay")
                 return;
             auto e = Json::parse(item->data(0, Qt::UserRole).toString().toStdString());
             workbench_.inspect(qs(e.at("kind")), tr("Recorded event"), qs(e.dump(2)));
@@ -173,7 +175,8 @@ void MainWindow::buildSessions() {
         });
     });
     rep->addWidget(button(tr("Annotate selected time…"), [this] {
-        if (source_ != "replay" || viewed_archive_.empty() || !context_.time())
+        if (browser_.view().source != "replay" || browser_.view().archive.empty() ||
+            !context_.time())
             throw std::runtime_error("Select a time in a recorded session first");
         bool ok = false;
         auto note = QInputDialog::getMultiLineText(this, tr("Annotation"), tr("Note"), {}, &ok);
@@ -181,13 +184,13 @@ void MainWindow::buildSessions() {
             return;
         if (note.size() > 4096)
             throw std::invalid_argument("Annotation exceeds 4096 characters");
-        auto file =
-            QFileInfo(QString::fromStdString((viewed_archive_ / "annotations.json").string()))
-                .absoluteFilePath();
+        auto file = QFileInfo(QString::fromStdString(
+                                  (browser_.view().archive / "annotations.json").string()))
+                        .absoluteFilePath();
         QLockFile lock(file + ".lock");
         if (!lock.tryLock(0))
             throw std::runtime_error("Another editor is writing annotations");
-        Replay replay(viewed_archive_);
+        Replay replay(browser_.view().archive);
         Json doc = {
             {"format", 1}, {"session", replay.session_identity()}, {"notes", Json::array()}};
         if (QFileInfo::exists(file)) {

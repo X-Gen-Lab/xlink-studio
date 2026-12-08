@@ -1,5 +1,6 @@
 #pragma once
 #include "../application/application.hpp"
+#include "../application/input_browser.hpp"
 #include "../application/record_query.hpp"
 #include "../network.hpp"
 #include "../streams.hpp"
@@ -7,7 +8,6 @@
 #include "../transactions.hpp"
 #include "../workspaces/monitor/traffic_filter.hpp"
 #include "../workspaces/project/editor.hpp"
-#include "studio/application/input_runner.hpp"
 #include "workbench.hpp"
 #include <QtWidgets>
 #include <set>
@@ -22,10 +22,8 @@ class MainWindow final : public QMainWindow {
     StreamWorkspace* streams_{};
     NetworkInspector* network_inspector_{};
     std::shared_ptr<SessionCatalog> sessions_ = std::make_shared<SessionCatalog>();
-    std::shared_ptr<InputRunner> runner_ = std::make_shared<InputRunner>();
-    std::string current_input_;
+    InputBrowser browser_{sessions_};
     QTreeWidget* session_list_{};
-    Path replay_;
     ParticipantConnection participant_{sessions_};
     std::optional<ConnectionChoice> connected_;
     void showParticipant();
@@ -42,7 +40,6 @@ class MainWindow final : public QMainWindow {
     SignalStore signal_store_;
     Deployment viewed_ = project_;
     TrafficFilter* filter_{};
-    Path viewed_archive_;
     RecordQuery lookup_;
     void pollLookup();
     void renderBytes(const Frame&, int, int);
@@ -79,7 +76,6 @@ class MainWindow final : public QMainWindow {
     QLabel *status_{}, *connection_{}, *counters_{};
     QTimer timer_;
     Json selected_;
-    std::string source_;
     std::map<std::string, QTreeWidgetItem*> device_rows_;
     static Path path(QString s);
     static QTreeWidget* tree(QStringList headings);
@@ -99,7 +95,7 @@ class MainWindow final : public QMainWindow {
     QVBoxLayout* page(QString id, QString title);
     void projection(const Deployment& d);
     void launch(std::string source, Deployment d, Simulation sim = {}, uint64_t seek = 0,
-                std::optional<InterfaceId> binding = {});
+                std::optional<InterfaceId> binding = {}, const Path& replay = {});
     void start_sim();
     void showInput(const InputView&);
     void open_replay();

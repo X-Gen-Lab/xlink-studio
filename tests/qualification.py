@@ -23,17 +23,17 @@ class Qualification(unittest.TestCase):
         run = subprocess.run([sys.executable, TOOL, "compare-trace", "--cli", CLI,
                               "--capture", cap, "--reference", ref, "--output", out],
                              capture_output=True, text=True)
-        self.assertEqual(run.returncode, code, run.stderr)
+        self.assertEqual(run.returncode, code, run.stdout + run.stderr)
         return json.loads((out / "report.json").read_text(encoding="utf-8"))
 
     def test_ordered_comparison(self):
         cap = self.dir / "capture"
         subprocess.run([CLI, "simulate", "--count", "2", "--capture", cap, "--summary"], check=True)
         ref = self.dir / "reference.jsonl"
-        def frame(sequence):
+        def frame(data):
             return dict(interface=1, can_id=134218019, flags=1, dlc=8,
-                        data=sequence.to_bytes(4, "little").hex()+"85ff2d00")
-        rows = [frame(0x01020304), frame(0x01020305)]
+                        data=data)
+        rows = [frame("0403020185ff2d00"), frame("05030201ef010e00")]
         ref.write_text("".join(json.dumps(row)+"\n" for row in rows), encoding="utf-8")
         result = self.check_trace(cap, ref, "match", 0)
         self.assertEqual(result["matched_ordered_frames"], 2)

@@ -63,3 +63,5 @@ Monitor 的 Overview 支持按会话分析与对比。Flow 的到达周期使用
 Network 可在声明图上叠加指定时刻之前的观测流量，边的提示包含原始记录号。Local runtime 标出当前 Host 实际装配的本地身份。Capture 链路吞吐仅统计接收记录。具有完整通道映射和部署帧耗时上界时才显示负载模型，硬件实测负载仍需独立输入。
 
 CLI 使用 `xlink-cli analyze --session CURRENT --compare REFERENCE`，Python 使用 `Host.diagnostics(current, reference)`。事务快照列出从接纳到首个尝试、从最后一次尝试到本地结算的时长。Stream 速率按本次装配后新增的连续前缀和 Host 单调时间计算，恢复前已确认的前缀会扣除。
+
+在线运行时可以直接与参考归档比较，未启用录制的输入也可使用。在线侧取本会话最近至多 2,048 条观测，回放侧读取归档。比较量为对应 Flow 在各自窗口内的周期中位数差值。

@@ -4,6 +4,7 @@
 #include <QSplitter>
 #include <QTabWidget>
 #include <functional>
+#include <memory>
 
 namespace ui {
 class Documents final : public QSplitter {
@@ -14,7 +15,7 @@ class Documents final : public QSplitter {
     };
     QMap<QString, Document> documents_;
     QTabWidget* panes_[2];
-    QWidget* parking_;
+    std::unique_ptr<QWidget> parking_;
     int active_{};
     int paneOf(QWidget*) const;
     void park(int pane, int index);

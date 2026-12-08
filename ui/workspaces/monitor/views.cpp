@@ -18,51 +18,57 @@ void MainWindow::buildTraffic() {
     metrics->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     overview->addWidget(metrics);
     auto* timer = new QTimer(metrics);
-    connect(timer, &QTimer::timeout, this,
-            [this, metrics, last = QString(), rx = uint64_t{}, tx = uint64_t{},
-             stamp = std::chrono::steady_clock::now()]() mutable {
-                auto now = std::chrono::steady_clock::now();
-                auto seconds = std::chrono::duration<double>(now - stamp).count();
-                auto r = runner_->rx.load(), t = runner_->local.load();
-                auto value = [&](int i, QString v) { metrics->topLevelItem(i)->setText(1, v); };
-                bool comparable = last == context_.session() && !last.isEmpty() && seconds > 0 &&
-                                  r >= rx && t >= tx;
-                value(0, comparable ? QString::number((r - rx) / seconds, 'f', 1) : tr("Unknown"));
-                value(1, comparable ? QString::number((t - tx) / seconds, 'f', 1) : tr("Unknown"));
-                value(2, QString::number(runner_->driver_loss.load()));
-                value(3, QString::number(runner_->protocol_gaps.load()));
-                value(4, QString::number(runner_->omitted.load()));
-                value(5, QString::number(traffic_.evictions));
-                value(6, source_ == "replay"       ? tr("Replay")
-                         : viewed_archive_.empty() ? tr("Off")
-                         : runner_->failed         ? tr("Faulted")
-                         : runner_->running        ? tr("Recording")
-                                                   : tr("Stopped"));
-                QStringList estimates;
-                for (const auto& link : runner_->linkReport())
-                    if (link.at("modeled_load_percent").is_number())
-                        estimates << QString("%1 · %2%")
-                                         .arg(link.at("interface").get<unsigned>())
-                                         .arg(link.at("modeled_load_percent").get<double>(), 0, 'f',
-                                              1);
-                value(7, estimates.isEmpty() ? tr("Unknown") : estimates.join(", "));
-                metrics->topLevelItem(7)->setText(
-                    2, estimates.isEmpty() ? tr("No measured utilization")
-                                           : tr("Observed traffic × declared frame cost"));
-                last = context_.session();
-                rx = r;
-                tx = t;
-                stamp = now;
-            });
+    connect(
+        timer, &QTimer::timeout, this,
+        [this, metrics, last = QString(), rx = uint64_t{}, tx = uint64_t{},
+         stamp = std::chrono::steady_clock::now()]() mutable {
+            auto now = std::chrono::steady_clock::now();
+            auto seconds = std::chrono::duration<double>(now - stamp).count();
+            auto r = browser_.view().worker->rx.load(), t = browser_.view().worker->local.load();
+            auto value = [&](int i, QString v) { metrics->topLevelItem(i)->setText(1, v); };
+            bool comparable =
+                last == context_.session() && !last.isEmpty() && seconds > 0 && r >= rx && t >= tx;
+            value(0, comparable ? QString::number((r - rx) / seconds, 'f', 1) : tr("Unknown"));
+            value(1, comparable ? QString::number((t - tx) / seconds, 'f', 1) : tr("Unknown"));
+            value(2, QString::number(browser_.view().worker->driver_loss.load()));
+            value(3, QString::number(browser_.view().worker->protocol_gaps.load()));
+            value(4, QString::number(browser_.view().worker->omitted.load()));
+            value(5, QString::number(traffic_.evictions));
+            value(6, browser_.view().source == "replay" ? tr("Replay")
+                     : browser_.view().archive.empty()  ? tr("Off")
+                     : browser_.view().worker->failed   ? tr("Faulted")
+                     : browser_.view().worker->running  ? tr("Recording")
+                                                        : tr("Stopped"));
+            QStringList estimates;
+            for (const auto& link : browser_.view().worker->linkReport())
+                if (link.at("modeled_load_percent").is_number())
+                    estimates << QString("%1 · %2%")
+                                     .arg(link.at("interface").get<unsigned>())
+                                     .arg(link.at("modeled_load_percent").get<double>(), 0, 'f', 1);
+            value(7, estimates.isEmpty() ? tr("Unknown") : estimates.join(", "));
+            metrics->topLevelItem(7)->setText(
+                2, estimates.isEmpty() ? tr("No measured utilization")
+                                       : tr("Observed traffic × declared frame cost"));
+            last = context_.session();
+            rx = r;
+            tx = t;
+            stamp = now;
+        });
     timer->start(1000);
     auto* diagnostics = new QTreeWidget;
     diagnostics->setHeaderLabels({tr("Diagnostic"), tr("Observation"), tr("Session evidence")});
     auto* reports = new ReportQuery(diagnostics);
-    reports->display = [this, diagnostics](bool ok, QString text) {
+    auto live = std::make_shared<std::optional<Json>>();
+    reports->display = [this, diagnostics, live](bool ok, QString text) {
         guard([&] {
             if (!ok)
                 throw std::runtime_error(text.toStdString());
             auto result = Json::parse(text.toStdString());
+            if (*live) {
+                auto comparison = compare_diagnostics(**live, result);
+                result = **live;
+                result["comparison"] = std::move(comparison);
+            }
             diagnostics->clear();
             for (const char* name : {"links", "flows", "timeline", "comparison"}) {
                 if (!result.contains(name))
@@ -86,15 +92,33 @@ void MainWindow::buildTraffic() {
             }
         });
     };
-    auto queryDiagnostics = [this, reports](bool compare) {
-        if (viewed_archive_.empty())
-            throw std::runtime_error("Select an input with a capture archive.");
-        QStringList args{"analyze", "--session", qs(viewed_archive_.string())};
+    auto queryDiagnostics = [this, reports, live](bool compare) {
+        const auto& input = browser_.view();
+        if (!input.deployment)
+            throw std::runtime_error("Select an input session.");
+        QStringList args{"analyze", "--session"};
+        live->reset();
         if (compare) {
+            auto revision = context_.revision();
             auto reference = QFileDialog::getExistingDirectory(this, tr("Reference recording"));
-            if (reference.isEmpty())
+            if (reference.isEmpty() || revision != context_.revision())
                 return;
-            args << "--compare" << reference;
+            if (input.source != "replay") {
+                uint64_t cursor{};
+                auto batch = input.worker->read(cursor, 2048);
+                *live = Json{{"source", "retained input observations"},
+                             {"capture_session", input.id},
+                             {"older_observations", batch.missed},
+                             {"links", input.worker->linkReport()},
+                             {"deployment_digest", content_digest(input.deployment->document)},
+                             {"flows", observed_flow_intervals(batch.rows, *input.deployment)}};
+                args << reference;
+            } else
+                args << qs(input.archive.string()) << "--compare" << reference;
+        } else {
+            if (input.archive.empty())
+                throw std::runtime_error("Select an input with a capture archive.");
+            args << qs(input.archive.string());
         }
         reports->run(args);
     };
@@ -174,7 +198,7 @@ void MainWindow::buildTraffic() {
             show_bytes(id);
     }));
     ins->addWidget(button(tr("Query archive…"), [this, filter] {
-        if (viewed_archive_.empty())
+        if (browser_.view().archive.empty())
             throw std::invalid_argument("Select a recorded session first");
         QDialog dialog(this);
         dialog.setWindowTitle(tr("Archive query"));
@@ -192,7 +216,8 @@ void MainWindow::buildTraffic() {
         layout.addWidget(&next);
         next.setEnabled(false);
         QProcess worker;
-        auto dir = viewed_archive_;
+        auto dir = browser_.view().archive;
+        auto revision = context_.revision();
         uint64_t after = 0, record = 0;
         QString query;
         auto run = [&] {
@@ -246,7 +271,7 @@ void MainWindow::buildTraffic() {
         dialog.exec();
         if (worker.state() != QProcess::NotRunning)
             worker.kill();
-        if (record && dir == viewed_archive_)
+        if (record && context_.revision() == revision && dir == browser_.view().archive)
             show_bytes(record);
     }));
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);

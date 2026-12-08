@@ -46,6 +46,32 @@ Key key(IngressIdentity ingress, const Flow& f, uint64_t transaction) {
     return {ingress, a, b, transaction};
 }
 } // namespace
+Json observed_flow_intervals(const std::vector<std::shared_ptr<const Observation>>& rows,
+                             const Deployment& d) {
+    std::map<std::pair<IngressIdentity, uint32_t>, FlowStats> stats;
+    for (const auto& row : rows) {
+        auto ingress = row->raw.ingress;
+        if (row->state == "capture_gap") {
+            for (auto& [key, flow] : stats)
+                if (!ingress.interface || key.first == ingress)
+                    flow.previous.reset();
+        } else if (row->state == "decoded") {
+            auto& flow = stats[{d.resolve(ingress), row->detail.at("flow").get<uint32_t>()}];
+            ++flow.count;
+            if (flow.previous && row->raw.us >= *flow.previous)
+                flow.periods.add(row->raw.us - *flow.previous);
+            flow.previous = row->raw.us;
+        }
+    }
+    Json result = Json::array();
+    for (const auto& [key, f] : stats)
+        result.push_back({{"id", key.second},
+                          {"interface", key.first.interface},
+                          {"link_generation", key.first.link_generation},
+                          {"decoded", f.count},
+                          {"arrival_interval", f.periods.summary()}});
+    return result;
+}
 Json analyze(const Path& path) {
     Replay replay(path);
     const auto& d = replay.deployment();

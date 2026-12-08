@@ -1066,5 +1066,105 @@
       <source>RX %1 · Driver gaps %2 · Protocol gaps %3 · UI queue %4 · Cache evictions %5</source>
       <translation>接收 %1 · 驱动缺口 %2 · 协议缺口 %3 · 界面队列丢弃 %4 · 缓存淘汰 %5</translation>
     </message>
+    <message>
+      <source>Analyze recording</source>
+      <translation>分析记录</translation>
+    </message>
+    <message>
+      <source>Compare recording…</source>
+      <translation>比较参考记录…</translation>
+    </message>
+    <message>
+      <source>Reference recording</source>
+      <translation>参考记录</translation>
+    </message>
+    <message>
+      <source>Diagnostic</source>
+      <translation>诊断项</translation>
+    </message>
+    <message>
+      <source>Observation</source>
+      <translation>观测</translation>
+    </message>
+    <message>
+      <source>Session evidence</source>
+      <translation>会话证据</translation>
+    </message>
+    <message>
+      <source>Compared captures</source>
+      <translation>记录比较</translation>
+    </message>
+    <message>
+      <source>Traffic filter</source>
+      <translation>报文筛选条件</translation>
+    </message>
+    <message>
+      <source>Open session %1</source>
+      <translation>打开所选会话的%1</translation>
+    </message>
+    <message>
+      <source>The Host checks each submission.</source>
+      <translation>Host 会逐次检查提交权限。</translation>
+    </message>
+    <message>
+      <source>Observed traffic × declared frame cost</source>
+      <translation>已观测流量 × 声明的单帧耗时</translation>
+    </message>
+    <message>
+      <source>Select Inspect for the current session and time.</source>
+      <translation>点击检查以读取当前会话和时刻。</translation>
+    </message>
+    <message>
+      <source>%1 · %2 · %3 observations · %4 missed by this view</source>
+      <translation>%1 · %2 · %3 条观测 · 此视图错过 %4 条</translation>
+    </message>
+    <message>
+      <source> · unobserved</source>
+      <translation> · 未观测</translation>
+    </message>
+    <message>
+      <source> · Local runtime</source>
+      <translation> · 本地运行时</translation>
+    </message>
+    <message>
+      <source>Property</source>
+      <translation>属性</translation>
+    </message>
+    <message>
+      <source>Properties</source>
+      <translation>属性</translation>
+    </message>
+    <message>
+      <source>Subject</source>
+      <translation>对象</translation>
+    </message>
+    <message>
+      <source>Problems</source>
+      <translation>问题</translation>
+    </message>
+    <message>
+      <source>Activity</source>
+      <translation>活动</translation>
+    </message>
+    <message>
+      <source>timeline</source>
+      <translation>时间线</translation>
+    </message>
+    <message>
+      <source>comparison</source>
+      <translation>比较</translation>
+    </message>
+    <message>
+      <source>Closed</source>
+      <translation>已关闭</translation>
+    </message>
+    <message>
+      <source>Faulted</source>
+      <translation>故障</translation>
+    </message>
+    <message>
+      <source>Details</source>
+      <translation>详情</translation>
+    </message>
   </context>
 </TS>

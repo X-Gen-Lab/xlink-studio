@@ -25,5 +25,7 @@ class LinkTraffic {
     void add(const Frame&);
     Json report() const;
 };
+Json observed_flow_intervals(const std::vector<std::shared_ptr<const Observation>>& rows,
+                             const Deployment&);
 Json compare_diagnostics(const Json& current, const Json& reference);
 } // namespace studio

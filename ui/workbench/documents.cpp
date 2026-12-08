@@ -3,7 +3,7 @@
 #include <QJsonArray>
 #include <QTabBar>
 namespace ui {
-Documents::Documents(QWidget* parent) : QSplitter(parent), parking_(new QWidget(parent)) {
+Documents::Documents(QWidget* parent) : QSplitter(parent), parking_(std::make_unique<QWidget>()) {
     parking_->hide();
     setChildrenCollapsible(false);
     for (int i = 0; i < 2; ++i) {
@@ -35,7 +35,7 @@ Documents::Documents(QWidget* parent) : QSplitter(parent), parking_(new QWidget(
     });
 }
 void Documents::add(QString id, QString title, QWidget* w) {
-    w->setParent(parking_);
+    w->setParent(parking_.get());
     w->setProperty("documentId", id);
     documents_.insert(id, {title.replace("&", "&&"), w});
 }
@@ -90,7 +90,7 @@ void Documents::park(int i, int n) {
         documents_.remove(id);
         w->deleteLater();
     } else {
-        w->setParent(parking_);
+        w->setParent(parking_.get());
         w->hide();
     }
     if (!panes_[i]->count() && panes_[1 - i]->count()) {

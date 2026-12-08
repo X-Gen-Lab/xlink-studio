@@ -13,14 +13,10 @@ from datetime import datetime, timezone
 
 
 def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hash_stream(stream)
-
-
-def hash_stream(stream):
     result = hashlib.sha256()
-    for block in iter(lambda: stream.read(1 << 20), b""):
-        result.update(block)
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            result.update(block)
     return result.hexdigest()
 
 
