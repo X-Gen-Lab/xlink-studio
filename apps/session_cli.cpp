@@ -179,6 +179,15 @@ int run_session_cli(const Deployment& d, std::vector<PortConfig> ports,
                 else if (command != "stream.inspect")
                     throw std::invalid_argument("unknown stream command");
                 reply = manager.transfer(id, key).json();
+            } else if (command == "operations" || command == "capabilities") {
+                reply = Json::array();
+                if (command == "operations") {
+                    for (const auto& row : manager.operations(id))
+                        reply.push_back(row.json());
+                } else {
+                    for (const auto& capability : manager.capabilities(id))
+                        reply.push_back(capability.json());
+                }
             } else if (command == "transaction.submit") {
                 auto service = integer(j, "service");
                 if (j.contains("data") == j.contains("fields"))

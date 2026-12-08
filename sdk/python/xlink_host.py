@@ -29,6 +29,11 @@ class Host:
             args += ["--capture",capture]
         return self._records(*args)
 
+    def sdk_deployment(self, manifest):
+        return json.loads(subprocess.check_output(
+            [self.executable, "sdk-deployment", "--manifest", str(manifest)],
+            text=True, encoding="utf-8"))
+
     def run_lab(self, project, plan, output):
         result = subprocess.run([self.executable, "lab-run", "--project", str(project),
                                  "--plan", str(plan), "--output", str(output)],
@@ -105,6 +110,12 @@ class TransactionSession:
 
     def operations(self):
         return self._command("transaction.list")
+
+    def operation_history(self):
+        return self._command("operations")
+
+    def capabilities(self):
+        return self._command("capabilities")
 
     def cancel(self, operation):
         return self._command("transaction.cancel", operation=operation)

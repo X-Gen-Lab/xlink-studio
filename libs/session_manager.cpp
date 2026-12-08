@@ -796,6 +796,71 @@ class Runtime {
             },
             true);
     }
+    std::vector<OperationView> operations() {
+        return invoke([this] {
+            std::vector<OperationView> rows;
+            auto deployment = content_digest(config_.deployment.get().document);
+            for (const auto& [id, row] : book_.rows)
+                rows.push_back({row, deployment});
+            auto transfers = final_streams_;
+            for (const auto& [id, slot] : streams_)
+                if (slot->snapshot().transfer)
+                    transfers.insert_or_assign(slot->snapshot().transfer, slot->snapshot());
+            for (const auto& [id, row] : transfers)
+                rows.push_back({row, deployment});
+            return rows;
+        }, true);
+    }
+    std::vector<CapabilityStatus> capabilities() {
+        return invoke([this] {
+            using Kind = CapabilityKind;
+            using State = CapabilityAvailability;
+            using Origin = CapabilityEvidence;
+            const auto& d = config_.deployment.get();
+            std::vector<CapabilityStatus> rows;
+            for (const auto& port : config_.ports) {
+                const auto iface = port.ingress.interface;
+                rows.push_back({Kind::Observe, State::Authorized, Origin::LocalRuntime,
+                                "Session input is open.", iface});
+                if (port.mode != PortMode::Participant)
+                    continue;
+                if (config_.raw && config_.raw->interface == iface)
+                    rows.push_back({Kind::RawTransmit, State::Authorized, Origin::LocalRuntime,
+                                    "Scoped raw grant.", iface, config_.raw->can});
+                for (const auto& binding : d.bindings) {
+                    const auto& flow = d.flow(binding.flow);
+                    if (binding.interface == iface && flow.kind == "SAMPLE" && !config_.raw &&
+                        (!config_.sample_flow || *config_.sample_flow == flow.id) &&
+                        port.local_node == NodeIdentity::from(flow.source))
+                        rows.push_back({Kind::SamplePublish, State::Authorized, Origin::LocalRuntime,
+                                        "Declared outbound SAMPLE and matching local identity.", iface, flow.id});
+                }
+            }
+            for (const auto& service : d.services) {
+                auto kind = service.kind == "RPC" ? Kind::RpcCall :
+                            service.kind == "EVENT" ? Kind::EventSubmit : Kind::StreamTransfer;
+                auto lane = services_.find(service.id);
+                bool active = lane != services_.end() &&
+                              (kind == Kind::StreamTransfer || lane->second->canSubmit());
+                rows.push_back({kind, active ? State::Authorized : State::Unavailable,
+                                active ? Origin::LocalRuntime : Origin::Deployment,
+                                active ? "Scoped service on an open Participant." :
+                                         "No active outgoing service with the required identity.",
+                                service.interface, service.id});
+            }
+            if (network_) {
+                rows.push_back({Kind::RoutedOperation, State::Configurable, Origin::LocalRuntime,
+                                "Select a route owned by the local station."});
+                rows.push_back({Kind::GroupPublish, State::Configurable, Origin::LocalRuntime,
+                                "Select a locally published group from the active plan."});
+            }
+            rows.push_back({Kind::ClockQuery, State::Unavailable, Origin::Deployment,
+                            "No trusted clock service is configured."});
+            rows.push_back({Kind::SecurityQuery, State::Unavailable, Origin::Deployment,
+                            "No security association service is configured."});
+            return rows;
+        });
+    }
     Json serviceStats() {
         return invoke([this] {
             auto j = Json::array();
@@ -906,6 +971,12 @@ void SessionManager::cancelTransaction(SessionId s, OperationId id) {
 }
 void SessionManager::forgetTransaction(SessionId s, OperationId id) {
     impl_->get(s)->forget(id);
+}
+std::vector<OperationView> SessionManager::operations(SessionId s) {
+    return impl_->get(s)->operations();
+}
+std::vector<CapabilityStatus> SessionManager::capabilities(SessionId s) {
+    return impl_->get(s)->capabilities();
 }
 Json SessionManager::networkSnapshot(SessionId s) {
     return impl_->get(s)->networkSnapshot();

@@ -104,22 +104,15 @@ std::vector<TransactionSnapshot> SessionController::detach(SessionId id) {
     lock.unlock();
     host_.stop(id);
     auto result = host_.transactions(id);
-    auto transfers = host_.transfers(id);
+    auto operations = host_.operations(id);
     auto s = host_.inspect(id);
     host_.close(id);
     lock.lock();
-    auto retain = [&](std::string kind, Json row) {
+    for (const auto& operation : operations) {
         if (history_.size() == 512)
             history_.pop_front();
-        history_.push_back({{"session", key(id)},
-                            {"deployment", a.digest},
-                            {"kind", kind},
-                            {"evidence", std::move(row)}});
-    };
-    for (auto& t : result)
-        retain("Transaction", t.json());
-    for (auto& t : transfers)
-        retain("Stream", t.json());
+        history_.push_back(operation.json());
+    }
     remember({key(id), "Participant", a.digest, a.port.source, stateName(s.state), s.error,
               s.received, s.event_drops});
     return result;
@@ -200,18 +193,9 @@ std::vector<SessionNotice> SessionController::catalog() const {
 Json SessionController::operations() {
     std::lock_guard lock(guard_);
     Json out = history_;
-    for (const auto& [id, a] : active_) {
-        for (auto& t : host_.transactions(id))
-            out.push_back({{"session", key(id)},
-                           {"deployment", a.digest},
-                           {"kind", "Transaction"},
-                           {"evidence", t.json()}});
-        for (auto& t : host_.transfers(id))
-            out.push_back({{"session", key(id)},
-                           {"deployment", a.digest},
-                           {"kind", "Stream"},
-                           {"evidence", t.json()}});
-    }
+    for (const auto& [id, a] : active_)
+        for (const auto& operation : host_.operations(id))
+            out.push_back(operation.json());
     return out;
 }
 std::optional<InputView> SessionController::input(const std::string& id) const {

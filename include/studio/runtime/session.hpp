@@ -1,5 +1,7 @@
 #pragma once
 #include "studio/runtime/gateway.hpp"
+#include "studio/runtime/capability.hpp"
+#include "studio/services/operation.hpp"
 #include "studio/runtime/participant.hpp"
 #include "studio/services/stream.hpp"
 #include "studio/services/transaction.hpp"
@@ -79,6 +81,8 @@ class SessionManager {
     void forgetTransaction(SessionId, OperationId);
     Json transactionServices(SessionId);
     Json networkSnapshot(SessionId);
+    std::vector<OperationView> operations(SessionId);
+    std::vector<CapabilityStatus> capabilities(SessionId);
     Json submitRouted(SessionId, uint16_t, const Bytes&);
     Json publishGroup(SessionId, uint16_t, const Bytes&);
     uint64_t startTransfer(SessionId, uint32_t service, TransferRequest,

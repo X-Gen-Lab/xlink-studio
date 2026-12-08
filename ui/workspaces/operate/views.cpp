@@ -137,12 +137,9 @@ void MainWindow::buildServices() {
         auto rows = sessions_->operations();
         list->clear();
         for (const auto& row : rows) {
-            const auto& v = row.at("evidence");
-            auto kind = row.at("kind").get<std::string>();
-            auto id = v.at(kind == "Stream" ? "transfer" : "operation");
-            auto* item = new QTreeWidgetItem(list, {qs(row.at("session")), qs(kind), qs(id.dump()),
-                                                    qs(v.at("state")),
-                                                    qs(v.value("remote", std::string("Unknown")))});
+            auto* item = new QTreeWidgetItem(list, {qs(row.at("session").dump()),
+                                                    qs(row.at("kind")), qs(row.at("id").dump()),
+                                                    qs(row.at("state")), qs(row.at("remote"))});
             item->setData(0, Qt::UserRole, qs(row.dump(2)));
         }
     }));

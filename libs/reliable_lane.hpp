@@ -96,6 +96,7 @@ class ReliableLane {
             throw std::runtime_error("stream service unavailable");
         return *stream_;
     }
+    bool canSubmit() const { return bound_ && !server_ && !retired_; }
     void submit(OperationId, Bytes, MonoTime, std::string);
     void cancel(const TransactionSnapshot&);
     void feed(const Frame&);

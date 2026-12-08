@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory() as temporary:
                     "--sdk-source", source, "--output", str(generated)], check=True, timeout=45)
     manifest = generated / "manifest.json"
     report = json.loads(run("sdk-deployment", "--manifest", manifest))
+    assert Host(Path(cli).resolve()).sdk_deployment(manifest) == report
     assert report["manifest"]["name"] == "generated_robot"
     assert report["resource_report"]["bounds_us"]["display_speed"] == 920
     assert [f["name"] for f in report["manifest"]["flows"]] == [
@@ -63,10 +64,18 @@ with tempfile.TemporaryDirectory() as temporary:
             with participant("client", [1, 257, 7]) as client:
                 for side in (server, client):
                     wait(side.services, lambda rows: rows and rows[0]["active"])
+                assert any(c["kind"] == "rpc_call" and c["binding"] == 70003
+                           and c["availability"] == "authorized" for c in client.capabilities())
+                assert all(c["availability"] == "unavailable" for c in server.capabilities()
+                           if c["kind"] == "rpc_call")
                 operation = client.submit(70003, {"limit": 1200}, 80000)
                 outcome = wait(lambda: client.inspect(operation), lambda row: row["state"] == "settled")
                 assert outcome["remote"] == "reported_success" and outcome["response"] == "b004", outcome
                 assert server.services()[0]["adoptions"] == 1
+                rows = client.operation_history()
+                assert len(rows) == 1 and rows[0]["id"] == operation and rows[0]["kind"] == "RPC"
+                assert rows[0]["remote"] == "reported_success"
+                assert rows[0]["evidence_origins"] == ["local_runtime", "peer_reported"]
 
     projection = generated / "studio.json"
     original = projection.read_text(encoding="utf-8")
