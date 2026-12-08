@@ -86,6 +86,7 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
                            --residence-us N [--period-us N] [--lifetime-us N]
   xlink-cli session --project FILE [--participant] (--interface NAME [--interface-id ID] | --ports FILE)
                     [--isolation-ref REFERENCE --generation-store FILE] [--echo-service ID] [--accept-event ID] [--capture NEW_DIRECTORY]
+  xlink-cli can-trace --session DIR
   xlink-cli can-devices [--plugin NAME]
   xlink-cli sdk-deployment --manifest FILE
   xlink-cli analyze --session DIR [--compare REFERENCE_DIR]
@@ -151,6 +152,27 @@ int main(int argc, char** argv) {
         if (cmd == "example") {
             args.done();
             std::cout << Deployment::example().document.dump(2) << "\n";
+            return 0;
+        }
+        if (cmd == "can-trace") {
+            auto path = args.take("--session");
+            args.done();
+            Replay capture(path);
+            while (auto f = capture.next()) {
+                if (f->flags & Gap)
+                    throw std::runtime_error("Capture contains a reported gap");
+                if (f->flags & (Tick | LocalTx | LocalEcho))
+                    continue;
+                if (f->media.index())
+                    throw std::invalid_argument("CAN reference trace requires CAN records");
+                std::cout << Json{{"record", f->id},  {"interface", f->ingress.interface},
+                                  {"can_id", f->can}, {"flags", f->flags},
+                                  {"dlc", f->dlc},    {"data", hex(f->data.data(), f->size)}}
+                                 .dump()
+                          << "\n";
+            }
+            if (!capture.info().complete)
+                throw std::runtime_error("Incomplete CAN capture");
             return 0;
         }
         if (cmd == "pcapng") {

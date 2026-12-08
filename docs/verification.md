@@ -111,3 +111,16 @@ Studio 的 CTest 通过真实入口覆盖以下边界：
 3. 在已配置台架用 `listen --interface … --project … --capture 新目录 --seconds 60` 采集，比较独立分析仪和 Studio 的 ID、DLC、FD 标志、有效样本数与缺口。
 4. 拔出再接入适配器，观察会话终止与重新装配；使单节点换代后注入旧回复，核对目标代次和相邻节点的记录。
 5. 按参考负载长时间运行，记录资源、帧率、磁盘高水位、UI 刷新间隔及丢失。达到要求后再登记硬件型号、可证明的发送完成点和验证范围。
+
+## 可复查的资格记录
+
+安装包内的 `share/xlink-studio/tools/qualification.py` 支持软件测量和独立台架记录比对。输出必须是新目录，每份报告包含状态、实际被测二进制 SHA-256 和时间。只有连续运行到终止断言、收发计数相等且事件丢失为零的浸泡测试才返回成功。显示与无界面构建均可运行。
+
+```sh
+python3 share/xlink-studio/tools/qualification.py software --bin-dir bin --project share/xlink-studio/examples/two-domain.json --seconds 259200 --output wall-72h
+python3 share/xlink-studio/tools/qualification.py compare-trace --cli bin/xlink-cli --capture capture.xcap --reference independent-can.jsonl --output trace-check
+```
+
+台架人员需用独立分析仪记录与 Studio 相同的采集区间、方向和接口，按采集顺序导出 JSONL。每行提供接口编号 `interface`、整数 `can_id`、Studio 帧标志位 `flags`、原始 `dlc` 和有效载荷 HEX `data`。比较逐帧进行，遇到差异给出首个序号，空记录、显式缺口或不完整归档均导致失败。硬件型号、驱动、比特率、时间测量、拔插与 Bus-Off 行为需随独立台架记录登记。两份痕迹相等只说明这个区间内的顺序和帧内容一致。
+
+Linux 自动化通过对子进程施加实际文件大小上限触发归档写入失败，并检查不完整归档状态。Windows 的短时软件路径由其原生 CI 执行。虚拟输入、Qt 离屏和短时测试在报告中保留各自的运行条件。
