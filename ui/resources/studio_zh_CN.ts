@@ -1166,5 +1166,89 @@
       <source>Details</source>
       <translation>详情</translation>
     </message>
+    <message>
+      <source>Domain</source>
+      <translation>域</translation>
+    </message>
+    <message>
+      <source>Node ID</source>
+      <translation>节点 ID</translation>
+    </message>
+    <message>
+      <source>Generation</source>
+      <translation>代次</translation>
+    </message>
+    <message>
+      <source>Runtime</source>
+      <translation>运行实例</translation>
+    </message>
+    <message>
+      <source>Endpoints</source>
+      <translation>端点</translation>
+    </message>
+    <message>
+      <source>Destination</source>
+      <translation>目的端</translation>
+    </message>
+    <message>
+      <source>Protection requirements</source>
+      <translation>保护要求</translation>
+    </message>
+    <message>
+      <source>Link generation</source>
+      <translation>链路代次</translation>
+    </message>
+    <message>
+      <source>Direction</source>
+      <translation>方向</translation>
+    </message>
+    <message>
+      <source>Capture time (µs)</source>
+      <translation>采集时间（µs）</translation>
+    </message>
+    <message>
+      <source>Media</source>
+      <translation>介质</translation>
+    </message>
+    <message>
+      <source>Evidence origin</source>
+      <translation>证据来源</translation>
+    </message>
+    <message>
+      <source>Raw records</source>
+      <translation>原始记录引用</translation>
+    </message>
+    <message>
+      <source>Operation ID</source>
+      <translation>操作 ID</translation>
+    </message>
+    <message>
+      <source>Deadline (µs)</source>
+      <translation>期限（µs）</translation>
+    </message>
+    <message>
+      <source>Evidence origins</source>
+      <translation>证据来源</translation>
+    </message>
+    <message>
+      <source>Remote state</source>
+      <translation>远端状态</translation>
+    </message>
+    <message>
+      <source>Device</source>
+      <translation>设备</translation>
+    </message>
+    <message>
+      <source>Schema</source>
+      <translation>Schema</translation>
+    </message>
+    <message>
+      <source>CAN ID</source>
+      <translation>CAN ID</translation>
+    </message>
+    <message>
+      <source>Flow</source>
+      <translation>Flow</translation>
+    </message>
   </context>
 </TS>

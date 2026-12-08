@@ -16,7 +16,16 @@ void MainWindow::buildNetwork() {
     network_inspector_->selectNode = [this](NodeIdentity id) {
         auto name = QString("%1 / %2").arg(id.domain).arg(id.node);
         context_.select("node", name, id);
-        workbench_.inspect(name, tr("Declared"), tr("Node generation %1").arg(id.generation));
+        Json value{{"domain", id.domain}, {"id", id.node}, {"generation", id.generation}};
+        for (const auto& device : viewed_.devices)
+            for (const auto& runtime : device.runtimes)
+                for (const auto& node : runtime.nodes)
+                    if (node.domain == id.domain && node.id == id.node &&
+                        node.generation == id.generation)
+                        value.update(Json{{"device", device.name},
+                                          {"runtime", runtime.name},
+                                          {"endpoints", node.endpoints}});
+        workbench_.inspect(InspectorKind::Node, name, tr("Declared"), value);
     };
     connect(&context_, &WorkspaceContext::selectionChanged, this, [this] {
         auto& selected = context_.selection();

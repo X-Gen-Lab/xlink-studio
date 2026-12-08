@@ -135,11 +135,18 @@ void MainWindow::buildServices() {
     auto* detail = new QPlainTextEdit;
     detail->setReadOnly(true);
     operations->addWidget(detail);
-    connect(list, &QTreeWidget::currentItemChanged, this, [=](QTreeWidgetItem* item) {
-        detail->setPlainText(item ? item->data(0, Qt::UserRole).toString() : QString());
+    connect(list, &QTreeWidget::currentItemChanged, this, [=, this](QTreeWidgetItem* item) {
+        auto text = item ? item->data(0, Qt::UserRole).toString() : QString();
+        detail->setPlainText(text);
+        if (item) {
+            auto value = Json::parse(text.toStdString());
+            workbench_.inspect(InspectorKind::Operation, item->text(1) + " " + item->text(2),
+                               tr("Operation history"), value);
+        }
     });
     auto* panel = new QTreeView;
     panel->setModel(list->model());
+    panel->setSelectionModel(list->selectionModel());
     panel->setEditTriggers(QAbstractItemView::NoEditTriggers);
     workbench_.operationPanel(panel);
     auto refreshOperations = [=, this] {

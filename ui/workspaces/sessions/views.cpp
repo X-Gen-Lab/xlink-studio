@@ -49,8 +49,14 @@ void MainWindow::buildSessions() {
             auto key =
                 QString("monitor/%1/%2/%3")
                     .arg(kind, qs(content_digest(input->deployment->document)), qs(input->id));
-            workbench_.openScoped(key, title + " · " + qs(input->id), [input = *input, type] {
-                return new SessionDocument(input, type);
+            workbench_.openScoped(key, title + " · " + qs(input->id), [this, input = *input, type] {
+                auto* document = new SessionDocument(input, type);
+                document->inspectRecord = [this](const Json& value) {
+                    workbench_.inspect(InspectorKind::Record,
+                                       tr("Record %1").arg(qs(value.at("record").dump())),
+                                       tr("Observed"), value);
+                };
+                return document;
             });
         }));
     }

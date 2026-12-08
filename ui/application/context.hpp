@@ -49,6 +49,9 @@ class WorkspaceContext final : public QObject {
     uint64_t revision() const {
         return revision_;
     }
+    const auto& deployment() const {
+        return deployment_;
+    }
     const auto& session() const {
         return session_;
     }

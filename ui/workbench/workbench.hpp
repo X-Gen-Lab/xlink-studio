@@ -2,6 +2,7 @@
 #include "../application/context.hpp"
 #include "actions.hpp"
 #include "documents.hpp"
+#include "inspector.hpp"
 #include "studio/host.hpp"
 #include <QtWidgets>
 namespace ui {
@@ -14,8 +15,7 @@ class Workbench final {
     QDockWidget *explorer_, *inspector_, *bottom_;
     QTreeView* tree_;
     QStandardItemModel* objects_;
-    QPlainTextEdit* details_;
-    QTreeWidget* properties_;
+    Inspector* inspection_;
     QListWidget* problems_;
     QTabWidget* bottom_tabs_;
     QListWidget* log_;
@@ -47,6 +47,9 @@ class Workbench final {
     }
     void project(const studio::Deployment&);
     void inspect(QString subject, QString evidence, QString text);
+    void inspect(InspectorKind kind, QString subject, QString evidence, const studio::Json& value) {
+        inspection_->showValue(kind, std::move(subject), std::move(evidence), value);
+    }
     void notify(QString);
     void problem(QString);
     void operationPanel(QWidget* view);

@@ -33,8 +33,16 @@ SessionDocument::SessionDocument(InputView input, MonitorDocument type) : input_
         connect(table->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
                 [=, this](const QModelIndex& current) {
                     auto row = proxy->mapToSource(current);
-                    record->setPlainText(row.isValid() ? qs(traffic_.at(row.row()).json().dump(2))
-                                                       : QString());
+                    if (!row.isValid()) {
+                        record->clear();
+                        return;
+                    }
+                    auto snapshot = traffic_.at(row.row()).json();
+                    snapshot["session"] = input_.id;
+                    snapshot["deployment"] = property("deployment").toString().toStdString();
+                    record->setPlainText(qs(snapshot.dump(2)));
+                    if (inspectRecord)
+                        inspectRecord(snapshot);
                 });
         layout->addWidget(filter);
         layout->addWidget(error);

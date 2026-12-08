@@ -198,7 +198,11 @@ void MainWindow::select(int row) {
                             o.detail.at("source_generation").get<uint64_t>()};
     context_.select("record", QString::number(o.raw.id), node, RecordRef{o.raw.id, o.raw.ingress});
     context_.seek(o.raw.us);
-    workbench_.inspect(tr("Record %1").arg(o.raw.id), tr("Observed"), qs(selected_.dump(2)));
+    auto scoped = selected_;
+    scoped["session"] = context_.session().toStdString();
+    scoped["deployment"] = context_.deployment().toStdString();
+    workbench_.inspect(InspectorKind::Record, tr("Record %1").arg(o.raw.id), tr("Observed"),
+                       scoped);
     fields_->clear();
     show_bytes(o.raw.id);
     for (auto& [k, v] : o.detail.items()) {

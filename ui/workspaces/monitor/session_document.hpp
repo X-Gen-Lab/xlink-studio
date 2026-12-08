@@ -17,5 +17,6 @@ class SessionDocument final : public QWidget {
 
   public:
     SessionDocument(studio::InputView, MonitorDocument);
+    std::function<void(const studio::Json&)> inspectRecord;
 };
 } // namespace ui

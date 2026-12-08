@@ -65,3 +65,5 @@ Network 可在声明图上叠加指定时刻之前的观测流量，边的提示
 CLI 使用 `xlink-cli analyze --session CURRENT --compare REFERENCE`，Python 使用 `Host.diagnostics(current, reference)`。事务快照列出从接纳到首个尝试、从最后一次尝试到本地结算的时长。Stream 速率按本次装配后新增的连续前缀和 Host 单调时间计算，恢复前已确认的前缀会扣除。
 
 在线运行时可以直接与参考归档比较，未启用录制的输入也可使用。在线侧取本会话最近至多 2,048 条观测，回放侧读取归档。比较量为对应 Flow 在各自窗口内的周期中位数差值。
+
+Inspector 按 Node、Flow、原始记录和业务操作展示属性。两个会话的 Traffic 分屏均向 Inspector 提供各自的会话和部署指纹。查看声明节点时远端状态为 Unknown。选中 Operations 面板中的条目可以分别查看本地状态、远端结果和证据来源，Details 保留完整原始快照。

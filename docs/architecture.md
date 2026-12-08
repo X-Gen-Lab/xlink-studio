@@ -56,10 +56,12 @@ Universal Boot 负责升级策略、签名、掉电恢复与结果验证，Studi
 
 NetworkPlan 从设备的逻辑身份和链路映射编译两向路径、组播树与代理图。NetworkRouter 持有一个域的 SDK 路由表和各邻接的 CAN TX/RX，沿用 SessionManager 的协议执行线程与持久代次准入。GatewayRuntime 由产品回调核准原始上游期限，按 SDK 本地关联槽分别记录上下游身份。Network Lab 和主动会话使用相同的路由器、Delivery 端点与网关适配器。[部署、仿真与验证](network.md)
 
-## Application ownership (0.13)
+## 应用层与文档所有权（0.13–0.16）
 
-The Qt-free SessionCatalog owns Participant attachments and input workers. Every input start, including replay seek, receives its own identity. The last four finished input views remain available in the catalog. The raw Recorder precedes a 2,048-observation display ring. Each document advances its own cursor and can measure what it missed. Slow consumers copy immutable handles outside protocol execution.
+无 Qt 的 SessionCatalog 管理 Participant 连接和输入工作线程。每次启动输入或定位回放都会分配独立身份，目录保留最近四个已结束输入。原始记录先进入 Recorder，显示端使用容量为 2,048 条观测的环形缓冲区。文档以独立游标取得不可变观测，每个订阅者分别统计错过的条数。
 
-The ProjectService validates candidate projects before publication. ParticipantConnection holds a scoped Host grant independently of the input being browsed. Selecting an Observer or Replay input disables its send controls. The running Participant can be explicitly selected again in Sessions. Project replacement, explicit connection replacement and shutdown settle the old grant. The Host validates each submission.
+ProjectService 在发布工程前校验候选部署。ParticipantConnection 保存 Host 授予的会话权限，InputBrowser 管理当前浏览的输入。浏览 Observer 或 Replay 时发送控件关闭，已在运行的 Participant 可在 Sessions 中重新选中。显式替换连接、替换工程或关闭应用时收回旧授权，Host 在每次提交时核对权限。
 
-RecordQuery bounds archive reads to one worker plus one replaceable request. Both success and error results carry the issuing revision. Workbench scope changes invalidate reads, historical journal pages and in-flight topology queries, including an A → B → A switch. Operation history continues to use the same SessionManager projection as CLI and Python.
+RecordQuery 最多运行一个查询并保留一个待处理的新请求。结果和错误都绑定发起时的上下文版本。即使用户先后切换 A → B → A，归档读、历史事件及拓扑查询也会丢弃第一次 A 发起的旧结果。Qt、CLI 与 Python 使用相同的 Host 操作投影。
+
+两个会话的 Traffic 与 Scope 文档可以分屏。文档持有只读订阅，本地筛选、冻结与游标互相独立，关闭文档释放订阅。Inspector 按对象类型选择属性，原始记录携带所属会话与部署摘要。关闭和恢复工作台布局不会保存主动授权。[工作台操作](workbench.md)
