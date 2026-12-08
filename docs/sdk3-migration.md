@@ -35,3 +35,10 @@ ctest --test-dir build --output-on-failure
 ```
 
 禁用 `STUDIO_GUI` 和 `STUDIO_EXTRA_IO` 可以复验无 Qt Host。Linux 的 vcan 由原生 CI 配置。实体适配器时延、总线仲裁、断电和硬件时间戳在台架验收时记录。
+
+安装包内的生成入口与 Qt Project 使用同一个依赖锁。参考部署位于 `share/xlink-studio/examples/sdk3-generated-robot.json`。选择与锁一致的 SDK 源码后，可在 Project 中生成并打开 Manifest，或从安装目录运行：
+
+```sh
+python3 share/xlink-studio/tools/generate_deployment.py share/xlink-studio/examples/sdk3-generated-robot.json --sdk-source /path/to/XLink --output generated
+bin/xlink-cli validate --project generated/manifest.json
+```

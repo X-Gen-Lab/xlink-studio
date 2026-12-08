@@ -409,8 +409,9 @@ void ProjectEditor::load(const Deployment& d) {
     add_field_->setEnabled(!generated);
     remove_field_->setEnabled(!generated);
     sdk_report_->setPlainText(generated
-        ? QString::fromStdString(d.document.at("sdk_deployment").dump(2))
-        : tr("Open an SDK-generated manifest.json to inspect declared flows and resource budgets."));
+                                  ? QString::fromStdString(d.document.at("sdk_deployment").dump(2))
+                                  : tr("Open an SDK-generated manifest.json to inspect declared "
+                                       "flows and resource budgets."));
     writeSource();
     refresh();
 }
@@ -472,9 +473,10 @@ void ProjectEditor::reflect() {
             bytes.prepend(tr("%1 bytes · little endian").arg(s.size));
         }
         layout_->setPlainText(bytes.join("\n"));
-        status_->setText(source_->isReadOnly()
-                             ? tr("Generated from SDK deployment. Edit the upstream source and regenerate.")
-                             : tr("Validated · draft"));
+        status_->setText(
+            source_->isReadOnly()
+                ? tr("Generated from SDK deployment. Edit the upstream source and regenerate.")
+                : tr("Validated · draft"));
     } catch (const std::exception& e) {
         layout_->clear();
         status_->setText(tr("Draft · %1").arg(QString::fromUtf8(e.what())));
@@ -495,8 +497,18 @@ void addGeneratorAction(QWidget* parent, QVBoxLayout* tools) {
             prefs.value("sdk3/source").toString());
         if (root.isEmpty())
             return;
-        auto script = QDir(root).filePath("tools/config/xlink_config.py");
-        if (!QFileInfo::exists(script)) {
+        const QDir appDir(QCoreApplication::applicationDirPath());
+        QString script;
+        for (const auto& folder : {"../share/xlink-studio", "share/xlink-studio"}) {
+            auto candidate =
+                appDir.filePath(QString::fromLatin1(folder) + "/tools/generate_deployment.py");
+            if (QFileInfo::exists(candidate)) {
+                script = candidate;
+                break;
+            }
+        }
+        if (script.isEmpty() ||
+            !QFileInfo::exists(QDir(root).filePath("tools/config/xlink_config.py"))) {
             output->setText(QObject::tr("Deployment generator unavailable in this checkout"));
             return;
         }
@@ -522,7 +534,7 @@ void addGeneratorAction(QWidget* parent, QVBoxLayout* tools) {
         run->setEnabled(false);
         output->setText(QObject::tr("Generating…"));
         proc->setProperty("output", dir);
-        proc->start(python, {script, file, "--output", dir});
+        proc->start(python, {script, file, "--sdk-source", root, "--output", dir});
     });
     QObject::connect(proc, &QProcess::readyRead, parent, [=] {
         auto message = QString::fromUtf8(proc->readAll()).right(4096);
@@ -536,8 +548,9 @@ void addGeneratorAction(QWidget* parent, QVBoxLayout* tools) {
     QObject::connect(proc, &QProcess::finished, parent, [=](int code, QProcess::ExitStatus status) {
         run->setEnabled(true);
         if (code == 0 && status == QProcess::NormalExit)
-            output->setText(QObject::tr("Open the generated manifest at %1")
-                                .arg(QDir(proc->property("output").toString()).filePath("manifest.json")));
+            output->setText(
+                QObject::tr("Open the generated manifest at %1")
+                    .arg(QDir(proc->property("output").toString()).filePath("manifest.json")));
     });
 }
 } // namespace ui

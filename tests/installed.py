@@ -22,6 +22,17 @@ if os.name == "nt":
         assert all(name.lower().startswith("libcrypto-3-") for name in crypto), crypto
 
 with tempfile.TemporaryDirectory() as work:
+    share = prefix / "share/xlink-studio"
+    assert json.loads((share / "dependencies/xlink.json").read_text())["sdk"] == sdk
+    assert (share / "tools/generate_deployment.py").is_file()
+    reference = share / "examples/sdk3-generated-robot.json"
+    assert reference.is_file()
+    if len(sys.argv) > 2:
+        generated = Path(work) / "generated"
+        subprocess.run([sys.executable, share / "tools/generate_deployment.py", reference,
+                        "--sdk-source", sys.argv[2], "--output", generated], check=True)
+        validated = json.loads(subprocess.check_output([cli, "validate", "--project", generated / "manifest.json"]))
+        assert validated["services"] == 1 and validated["omitted_flows"] == ["local_speed"]
     capture = Path(work) / "run"
     subprocess.run([cli, "simulate", "--capture", capture, "--summary"], check=True)
     manifest = json.loads((capture / "manifest.json").read_text())

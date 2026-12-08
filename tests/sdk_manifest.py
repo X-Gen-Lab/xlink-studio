@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as temporary:
     work = Path(temporary)
     generated = work / "generated"
     subprocess.run([sys.executable, str(root / "tools/generate_deployment.py"),
-                    str(root / "tests/fixtures/sdk3-generated-robot.json"),
+                    str(root / "examples/sdk3-generated-robot.json"),
                     "--sdk-source", source, "--output", str(generated)], check=True, timeout=45)
     manifest = generated / "manifest.json"
     report = json.loads(run("sdk-deployment", "--manifest", manifest))

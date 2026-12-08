@@ -40,7 +40,7 @@ jobs:
           python3 tests/session_cli.py build/xlink-cli vcan0 examples/velocity.json
           python3 tests/socketcan.py build/xlink-cli vcan0 examples/velocity.json
       - run: cmake --install build --prefix dist
-      - run: python tests/installed.py dist
+      - run: python tests/installed.py dist build-sdk/src
       - uses: actions/upload-artifact@v4
         with:
           name: xlink-studio-linux-x86_64
@@ -83,7 +83,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\dist\bin\xlink-cli.exe can-devices --plugin virtualcan
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - run: python tests/installed.py dist
+      - run: python tests/installed.py dist build-sdk/src
       - uses: actions/upload-artifact@v4
         with:
           name: xlink-studio-windows-x86_64
