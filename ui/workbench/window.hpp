@@ -1,12 +1,13 @@
 #pragma once
-#include "../application/connection.hpp"
+#include "../application/application.hpp"
+#include "../application/record_query.hpp"
 #include "../network.hpp"
-#include "../runner.hpp"
 #include "../streams.hpp"
 #include "../traffic.hpp"
 #include "../transactions.hpp"
 #include "../workspaces/monitor/traffic_filter.hpp"
 #include "../workspaces/project/editor.hpp"
+#include "studio/application/input_runner.hpp"
 #include "workbench.hpp"
 #include <QtWidgets>
 #include <set>
@@ -14,27 +15,26 @@
 namespace ui {
 using namespace studio;
 class MainWindow final : public QMainWindow {
-    Deployment project_ = Deployment::example();
-    bool explicit_project_{}, closing_{}, writable_context_{true};
+    ProjectService project_service_;
+    const Deployment& project_ = project_service_.current();
+    bool closing_{}, writable_context_{true};
     TransactionWorkspace* transactions_{};
     StreamWorkspace* streams_{};
     NetworkInspector* network_inspector_{};
-    std::shared_ptr<SessionController> sessions_ = std::make_shared<SessionController>();
-    std::shared_ptr<Runner> runner_ = std::make_shared<Runner>();
+    std::shared_ptr<SessionCatalog> sessions_ = std::make_shared<SessionCatalog>();
+    std::shared_ptr<InputRunner> runner_ = std::make_shared<InputRunner>();
     std::string current_input_;
     QTreeWidget* session_list_{};
     Path replay_;
-    studio::SessionId raw_session_{};
-    studio::InterfaceId raw_interface_{};
+    ParticipantConnection participant_{sessions_};
+    std::optional<ConnectionChoice> connected_;
+    void showParticipant();
     QPushButton *raw_send_{}, *publish_{};
-    std::optional<uint32_t> sample_flow_;
-    std::future<PublicationSummary> publication_;
     QLabel* sample_status_{};
     void connectionDialog();
     void applyConnection(const ConnectionChoice&);
     std::optional<ConnectionChoice> pending_connection_;
     void releaseRaw();
-    std::future<void> raw_closing_;
     void setInputMode(bool writable);
 
     uint64_t last_omitted_{}, driver_gaps_{}, protocol_gaps_{};
@@ -43,14 +43,7 @@ class MainWindow final : public QMainWindow {
     Deployment viewed_ = project_;
     TrafficFilter* filter_{};
     Path viewed_archive_;
-    struct Lookup {
-        uint64_t record;
-        int start, length;
-        QString session;
-        Path file;
-    };
-    std::optional<Lookup> requested_, reading_;
-    std::future<std::optional<Frame>> lookup_;
+    RecordQuery lookup_;
     void pollLookup();
     void renderBytes(const Frame&, int, int);
 

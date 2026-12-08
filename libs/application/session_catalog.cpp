@@ -1,6 +1,5 @@
-#include "sessions.hpp"
-namespace ui {
-using namespace studio;
+#include "studio/application/session_catalog.hpp"
+namespace studio {
 namespace {
 std::string stateName(SessionState s) {
     switch (s) {
@@ -20,16 +19,16 @@ std::string stateName(SessionState s) {
     return "Unknown";
 }
 } // namespace
-std::string SessionController::key(SessionId id) {
+std::string SessionCatalog::key(SessionId id) {
     return "participant/" + std::to_string(id);
 }
-void SessionController::remember(SessionNotice row) {
+void SessionCatalog::remember(SessionNotice row) {
     if (terminal_.size() == 128)
         terminal_.pop_front();
     terminal_.push_back(std::move(row));
 }
-SessionId SessionController::attach(const Deployment& d, const PortConfig& port,
-                                    const std::string& proof, const Path& store) {
+SessionId SessionCatalog::attach(const Deployment& d, const PortConfig& port,
+                                 const std::string& proof, const Path& store) {
     if (port.mode != PortMode::Participant || !port.local_node || port.source.empty() ||
         proof.empty())
         throw std::invalid_argument(
@@ -63,19 +62,17 @@ SessionId SessionController::attach(const Deployment& d, const PortConfig& port,
     }
     return id;
 }
-SessionId SessionController::attachRaw(const Deployment& d, const PortConfig& port,
-                                       RawGrant grant) {
+SessionId SessionCatalog::attachRaw(const Deployment& d, const PortConfig& port, RawGrant grant) {
     SessionConfig cfg{DeploymentSnapshot(d), {port}};
     cfg.raw = grant;
     return attachScoped(std::move(cfg), port);
 }
-SessionId SessionController::attachSample(const Deployment& d, const PortConfig& port,
-                                          uint32_t flow) {
+SessionId SessionCatalog::attachSample(const Deployment& d, const PortConfig& port, uint32_t flow) {
     SessionConfig cfg{DeploymentSnapshot(d), {port}};
     cfg.sample_flow = flow;
     return attachScoped(std::move(cfg), port);
 }
-SessionId SessionController::attachScoped(SessionConfig cfg, const PortConfig& port) {
+SessionId SessionCatalog::attachScoped(SessionConfig cfg, const PortConfig& port) {
     std::lock_guard lock(guard_);
     cfg.capture = next_capture_;
     auto grant = cfg.raw;
@@ -92,7 +89,7 @@ SessionId SessionController::attachScoped(SessionConfig cfg, const PortConfig& p
     }
     return id;
 }
-std::vector<TransactionSnapshot> SessionController::detach(SessionId id) {
+std::vector<TransactionSnapshot> SessionCatalog::detach(SessionId id) {
     std::unique_lock lock(guard_);
     auto it = active_.find(id);
     if (it == active_.end())
@@ -117,7 +114,7 @@ std::vector<TransactionSnapshot> SessionController::detach(SessionId id) {
               s.received, s.event_drops});
     return result;
 }
-EventBatch SessionController::events(SessionId id, uint64_t after, size_t limit) {
+EventBatch SessionCatalog::events(SessionId id, uint64_t after, size_t limit) {
     std::lock_guard lock(guard_);
     auto& a = active_.at(id);
     EventBatch batch;
@@ -127,10 +124,10 @@ EventBatch SessionController::events(SessionId id, uint64_t after, size_t limit)
         batch.events.push_back(a.events[batch.cursor++ - a.first]);
     return batch;
 }
-std::pair<std::string, std::shared_ptr<Runner>>
-SessionController::startInput(const Deployment& d, std::string source, Path replay, Path capture,
-                              Simulation sim, uint64_t seek, IngressIdentity ingress) {
-    auto w = std::make_shared<Runner>();
+std::pair<std::string, std::shared_ptr<InputRunner>>
+SessionCatalog::startInput(const Deployment& d, std::string source, Path replay, Path capture,
+                           Simulation sim, uint64_t seek, IngressIdentity ingress) {
+    auto w = std::make_shared<InputRunner>();
     std::lock_guard lock(guard_);
     if (inputs_.size() >= 16)
         throw std::runtime_error("Input session limit reached");
@@ -151,7 +148,7 @@ SessionController::startInput(const Deployment& d, std::string source, Path repl
                         source == "replay" ? replay : capture}});
     return {id, w};
 }
-void SessionController::poll() {
+void SessionCatalog::poll() {
     std::unique_lock lock(guard_, std::try_to_lock);
     if (!lock.owns_lock())
         return;
@@ -175,10 +172,13 @@ void SessionController::poll() {
         r.state = i->view.worker->failed ? "Faulted" : "Closed";
         r.detail = i->view.worker->result();
         remember(r);
+        if (recent_inputs_.size() == 4)
+            recent_inputs_.pop_front();
+        recent_inputs_.push_back(std::move(i->view));
         i = inputs_.erase(i);
     }
 }
-std::vector<SessionNotice> SessionController::catalog() const {
+std::vector<SessionNotice> SessionCatalog::catalog() const {
     std::lock_guard lock(guard_);
     std::vector<SessionNotice> rows(terminal_.begin(), terminal_.end());
     for (auto& item : inputs_)
@@ -190,7 +190,7 @@ std::vector<SessionNotice> SessionController::catalog() const {
     }
     return rows;
 }
-Json SessionController::operations() {
+Json SessionCatalog::operations() {
     std::lock_guard lock(guard_);
     Json out = history_;
     for (const auto& [id, a] : active_)
@@ -198,21 +198,24 @@ Json SessionController::operations() {
             out.push_back(operation.json());
     return out;
 }
-std::optional<InputView> SessionController::input(const std::string& id) const {
+std::optional<InputView> SessionCatalog::input(const std::string& id) const {
     std::lock_guard lock(guard_);
     for (const auto& i : inputs_)
         if (i.row.id == id)
             return i.view;
+    for (const auto& view : recent_inputs_)
+        if (view.id == id)
+            return view;
     return {};
 }
-void SessionController::stopInputs() {
+void SessionCatalog::stopInputs() {
     std::lock_guard lock(guard_);
     for (auto& i : inputs_)
         i.view.worker->requestStop();
 }
-bool SessionController::inputsRunning() const {
+bool SessionCatalog::inputsRunning() const {
     std::lock_guard lock(guard_);
     return std::any_of(inputs_.begin(), inputs_.end(),
                        [](auto& i) { return i.view.worker->running.load(); });
 }
-} // namespace ui
+} // namespace studio

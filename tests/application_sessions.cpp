@@ -1,5 +1,6 @@
-#include "../ui/application/capabilities.hpp"
-#include "../ui/application/sessions.hpp"
+#include "../ui/application/record_query.hpp"
+#include "studio/application/connection_capability.hpp"
+#include "studio/application/session_catalog.hpp"
 #include <iostream>
 #include <random>
 using namespace studio;
@@ -28,26 +29,12 @@ int main(int argc, char** argv) {
     } while (!std::filesystem::create_directory(dir));
     auto database = dir / "generation.sqlite";
     try {
-        ui::SessionController inputs;
+        studio::SessionCatalog inputs;
         auto observed = Deployment::example();
-        using ui::Availability;
-        using ui::CapabilityRegistry;
-        using ui::SendCapability;
-        auto readOnly = CapabilityRegistry::active(SendCapability::Sample, false, 1, 20, false);
-        auto wrongGrant = CapabilityRegistry::active(SendCapability::Raw, true, 1, 20, false);
-        auto busy = CapabilityRegistry::active(SendCapability::Sample, true, 1, 20, true);
-        require(readOnly.availability == Availability::Unavailable &&
-                    wrongGrant.availability == Availability::Unavailable &&
-                    busy.availability == Availability::Unavailable,
-                "context or grant bypass");
-        require(
-            CapabilityRegistry::active(SendCapability::Sample, true, 1, 20, false).availability ==
-                Availability::Authorized,
-            "scoped publication grant");
         for (const auto& p : providers())
             if (!p.raw_send)
-                require(CapabilityRegistry::configure(SendCapability::Raw, p, observed, 1)
-                                .availability == Availability::Unavailable,
+                require(configure_send(CapabilityKind::RawTransmit, p, observed, 1).availability ==
+                            CapabilityAvailability::Unavailable,
                         "read-only provider");
         Simulation sim;
         sim.count = 100000;
@@ -56,19 +43,58 @@ int main(int argc, char** argv) {
         require(oneInput.first != twoInput.first &&
                     inputs.input(oneInput.first)->worker != inputs.input(twoInput.first)->worker,
                 "simultaneous input isolation");
+        oneInput.second->requestStop();
+        oneInput.second->stop();
+        require(twoInput.second->running, "stopping one input interrupted the other");
+        inputs.poll();
+        require(inputs.input(oneInput.first)->worker == oneInput.second,
+                "recently completed input lost its view");
+        ui::RecordQuery lookup;
+        lookup.request(dir / "first-missing-archive", 1, 0, 1);
+        lookup.poll();
+        lookup.invalidate();
+        lookup.request(dir / "second-missing-archive", 1, 4, 2);
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        std::optional<ui::RecordQuery::Result> latest;
+        while (!latest && std::chrono::steady_clock::now() < deadline) {
+            latest = lookup.poll();
+            std::this_thread::yield();
+        }
+        require(latest && latest->start == 4 && !latest->error.empty(),
+                "stale archive error published");
         inputs.stopInputs();
+        sim.count = 2200;
+        sim.period_us = 1;
+        auto shortRun = inputs.startInput(observed, "virtual", {}, {}, sim, 0, {});
+        while (shortRun.second->running)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        uint64_t first{}, second{};
+        auto batch = shortRun.second->read(first, 3);
+        auto other = shortRun.second->read(second, 1);
+        require(batch.missed > 0 && batch.missed == other.missed && batch.rows.size() == 3 &&
+                    other.rows.size() == 1 && batch.rows.front() == other.rows.front() &&
+                    first == second + 2,
+                "bounded independent observation cursors");
         const auto& sampleFlow = observed.flows.front();
         auto iface = observed.interfaces.front().id;
         PortConfig tx{"sample-source", observed.ingress(iface), PortMode::Participant,
                       NodeIdentity::from(sampleFlow.source)};
         std::unique_ptr<ITransportPort> otherPort;
-        ui::SessionController sampleController([&](const auto& cfg) {
+        studio::SessionCatalog sampleController([&](const auto& cfg) {
             auto pair =
                 make_virtual_can_pair(cfg, {"monitor", cfg.ingress, PortMode::Observer}, 128);
             otherPort = std::move(pair.second);
             return std::move(pair.first);
         });
         auto sampleId = sampleController.attachSample(observed, tx, sampleFlow.id);
+        auto grants = sampleController.host().capabilities(sampleId);
+        require(!send_constraint(grants, CapabilityKind::SamplePublish, iface, true, false),
+                "scoped publication grant");
+        require(send_constraint(grants, CapabilityKind::SamplePublish, iface, false, false) &&
+                    send_constraint(grants, CapabilityKind::RawTransmit, iface, true, false) &&
+                    send_constraint(grants, CapabilityKind::SamplePublish, iface, true, true) &&
+                    send_constraint(grants, CapabilityKind::SamplePublish, iface + 1, true, false),
+                "context or grant bypass");
         SamplePublication request{sampleFlow.id,        1, 1, 10000, 500000, 100000,
                                   {0x85, 0xff, 0x2d, 0}};
         auto released = sampleController.host().publish(sampleId, iface, request).get();
@@ -81,7 +107,7 @@ int main(int argc, char** argv) {
         PortConfig port{"test", d.ingress(service.interface), PortMode::Participant,
                         NodeIdentity::from(service.source)};
         std::unique_ptr<ITransportPort> remote;
-        ui::SessionController controller([&](const auto& cfg) {
+        studio::SessionCatalog controller([&](const auto& cfg) {
             auto pair = make_virtual_can_pair(
                 cfg,
                 {"peer", cfg.ingress, PortMode::Participant, NodeIdentity::from(service.target)},

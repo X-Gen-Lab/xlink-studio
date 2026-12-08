@@ -1,15 +1,17 @@
 #pragma once
 #include "studio/providers.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <deque>
 #include <mutex>
 #include <thread>
-namespace ui {
-using namespace studio;
-class Runner {
+namespace studio {
+class InputRunner {
     mutable std::mutex mutex_;
-    std::deque<Observation> pending_;
+    std::deque<std::shared_ptr<const Observation>> pending_;
+    uint64_t first_{}, primary_{};
+    static constexpr size_t capacity = 2048;
     std::string final_, outcome_;
     std::jthread worker_;
 
@@ -25,7 +27,7 @@ class Runner {
     }
     std::atomic_uint steps{}, speed{1};
     std::atomic_uint64_t omitted{}, seen{}, rx{}, local{}, driver_loss{}, protocol_gaps{};
-    ~Runner() {
+    ~InputRunner() {
         stop();
     }
     void stop() {
@@ -38,6 +40,7 @@ class Runner {
         stop();
         std::lock_guard lock(mutex_);
         pending_.clear();
+        first_ = primary_ = 0;
         final_.clear();
         failed = false;
         outcome_.clear();
@@ -47,9 +50,27 @@ class Runner {
         paused = false;
         steps = 0;
     }
-    void drain(std::deque<Observation>& dest, std::string& note) {
+    struct Batch {
+        std::vector<std::shared_ptr<const Observation>> rows;
+        uint64_t missed{};
+    };
+    // Each document has a cursor. Copy only immutable handles under the producer lock.
+    Batch read(uint64_t& cursor, size_t limit) const {
         std::lock_guard lock(mutex_);
-        pending_.swap(dest);
+        Batch batch;
+        batch.missed = first_ > cursor ? first_ - cursor : 0;
+        cursor = std::clamp(cursor, first_, first_ + uint64_t(pending_.size()));
+        size_t offset = size_t(cursor - first_);
+        size_t count = std::min(limit, pending_.size() - offset);
+        batch.rows.assign(pending_.begin() + offset, pending_.begin() + offset + count);
+        cursor += count;
+        return batch;
+    }
+    void drain(std::deque<Observation>& dest, std::string& note) {
+        auto batch = read(primary_, capacity);
+        for (const auto& row : batch.rows)
+            dest.push_back(*row);
+        std::lock_guard lock(mutex_);
         note.swap(final_);
     }
     void start(Deployment deployment, std::string source, Path file, Path capture,
@@ -83,12 +104,14 @@ class Runner {
                         }
                         if (o.state == "gap" && !(o.raw.flags & Gap))
                             ++protocol_gaps;
+                        auto shared = std::make_shared<const Observation>(o);
                         std::lock_guard lock(mutex_);
-                        if (pending_.size() >= 2048) {
+                        if (pending_.size() == capacity) {
                             pending_.pop_front();
-                            ++omitted;
+                            if (++first_ > primary_)
+                                ++omitted;
                         }
-                        pending_.push_back(o);
+                        pending_.push_back(std::move(shared));
                     },
                     writer.get());
                 uint64_t last_time = seek;
@@ -163,4 +186,4 @@ class Runner {
         });
     }
 };
-} // namespace ui
+} // namespace studio

@@ -13,7 +13,7 @@ int main(int argc, char** argv) {
             return 1;
         std::unique_ptr<ITransportPort> peer;
         ui::TransactionWorkspace workspace(
-            d, std::make_shared<ui::SessionController>([&](const PortConfig& port) {
+            d, std::make_shared<studio::SessionCatalog>([&](const PortConfig& port) {
                 PortConfig other{"virtual-peer", port.ingress, PortMode::Participant,
                                  NodeIdentity::from(d.service(100).target)};
                 auto pair = make_virtual_can_pair(port, other, 128);

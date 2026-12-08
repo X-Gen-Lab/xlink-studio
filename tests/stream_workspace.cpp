@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
         auto file = root / "object";
         std::ofstream(file) << "test";
         std::unique_ptr<ITransportPort> other;
-        ui::StreamWorkspace w(d, std::make_shared<ui::SessionController>([&](const PortConfig& p) {
+        ui::StreamWorkspace w(d, std::make_shared<studio::SessionCatalog>([&](const PortConfig& p) {
                                   auto pair = make_virtual_can_pair(
                                       p,
                                       {"peer", p.ingress, PortMode::Participant,

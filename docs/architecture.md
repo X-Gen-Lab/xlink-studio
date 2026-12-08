@@ -55,3 +55,11 @@ Universal Boot 负责升级策略、签名、掉电恢复与结果验证，Studi
 ## S5 多链路网络
 
 NetworkPlan 从设备的逻辑身份和链路映射编译两向路径、组播树与代理图。NetworkRouter 持有一个域的 SDK 路由表和各邻接的 CAN TX/RX，沿用 SessionManager 的协议执行线程与持久代次准入。GatewayRuntime 由产品回调核准原始上游期限，按 SDK 本地关联槽分别记录上下游身份。Network Lab 和主动会话使用相同的路由器、Delivery 端点与网关适配器。[部署、仿真与验证](network.md)
+
+## Application ownership (0.13)
+
+The Qt-free SessionCatalog owns Participant attachments and input workers. Every input start, including replay seek, receives its own identity. The last four finished input views remain available in the catalog. The raw Recorder precedes a 2,048-observation display ring. Each document advances its own cursor and can measure what it missed. Slow consumers copy immutable handles outside protocol execution.
+
+The ProjectService validates candidate projects before publication. ParticipantConnection holds a scoped Host grant independently of the input being browsed. Selecting an Observer or Replay input disables its send controls. The running Participant can be explicitly selected again in Sessions. Project replacement, explicit connection replacement and shutdown settle the old grant. The Host validates each submission.
+
+RecordQuery bounds archive reads to one worker plus one replaceable request. Both success and error results carry the issuing revision. Workbench scope changes invalidate reads, historical journal pages and in-flight topology queries, including an A → B → A switch. Operation history continues to use the same SessionManager projection as CLI and Python.

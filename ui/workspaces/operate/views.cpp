@@ -16,7 +16,7 @@ void MainWindow::buildConsole() {
         f.id = 1;
         f.can = number(can_->text().toStdString());
         auto b = unhex(data_->text().trimmed().toStdString());
-        if (f.can > 0x1fffffff || (!fd_->isChecked() && b.size() > 8))
+        if (f.can > 0x1fffffff || b.size() > f.data.size() || (!fd_->isChecked() && b.size() > 8))
             throw std::invalid_argument("无效 CAN 帧");
         f.size = b.size();
         f.dlc = dlc_for_size(b.size());
@@ -30,16 +30,18 @@ void MainWindow::buildConsole() {
         console_output_->setPlainText(qs(e.ingest(makeframe()).json().dump(2)));
     }));
     raw_send_ = button(tr("Send on authorized connection…"), [this, makeframe] {
-        if (!raw_session_)
+        if (!participant_.id())
             throw std::runtime_error("No active raw grant");
+        const auto issuing = participant_.id();
         auto f = makeframe();
         if (QMessageBox::question(
                 this, tr("Send frame"),
                 connection_->text() + "   " + can_->text() + "   " + data_->text(),
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
             return;
-        auto result = sessions_->host().submitRaw(raw_session_, raw_interface_, f,
-                                                  transaction_now() + 100000);
+        if (!writable_context_ || issuing != participant_.id())
+            throw std::runtime_error("Connection changed during confirmation");
+        auto result = participant_.send(f);
         console_output_->setPlainText(
             result.status == SubmitStatus::DriverAccepted ? tr("Driver accepted")
             : result.status == SubmitStatus::Busy         ? tr("Driver busy")
@@ -82,11 +84,12 @@ void MainWindow::buildServices() {
     form->addRow(tr("Local lifetime (µs)"), lifetime);
     publisher->addWidget(button(tr("Connection manager…"), [this] { connectionDialog(); }));
     publish_ = button(tr("Publish…"), [=, this] {
-        if (!sample_flow_ || !raw_session_ || publication_.valid())
+        if (!participant_.sample() || !participant_.id() || participant_.publishing())
             return;
+        const auto issuing = participant_.id();
         auto payload = unhex(data->text().toStdString(), 4096);
         auto text = tr("Flow %1 · %2 messages · %3 µs · %4")
-                        .arg(*sample_flow_)
+                        .arg(*participant_.sample())
                         .arg(count->value())
                         .arg(period->value())
                         .arg(data->text());
@@ -94,12 +97,14 @@ void MainWindow::buildServices() {
                                   QMessageBox::Yes | QMessageBox::Cancel,
                                   QMessageBox::Cancel) != QMessageBox::Yes)
             return;
-        SamplePublication request{*sample_flow_, uint32_t(sequence->value()),
+        if (!writable_context_ || issuing != participant_.id())
+            throw std::runtime_error("Connection changed during confirmation");
+        SamplePublication request{*participant_.sample(), uint32_t(sequence->value()),
                                   uint32_t(count->value()), uint32_t(period->value())};
         request.residence_us = uint32_t(residence->value());
         request.lifetime_us = uint32_t(lifetime->value());
         request.payload = std::move(payload);
-        publication_ = sessions_->host().publish(raw_session_, raw_interface_, std::move(request));
+        participant_.publish(std::move(request));
         publish_->setEnabled(false);
     });
     publish_->setEnabled(false);
@@ -109,17 +114,17 @@ void MainWindow::buildServices() {
     publisher->addStretch();
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] {
-        if (!publication_.valid() ||
-            publication_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        if (!participant_.publishing())
             return;
         guard([this] {
-            auto summary = publication_.get();
-            sample_status_->setText(tr("Driver accepted %1 · locally released %2 · %3")
-                                        .arg(summary.driver_accepted)
-                                        .arg(summary.locally_released)
-                                        .arg(qs(summary.error.value_or(""))));
+            if (auto summary = participant_.pollPublication())
+                sample_status_->setText(tr("Driver accepted %1 · locally released %2 · %3")
+                                            .arg(summary->driver_accepted)
+                                            .arg(summary->locally_released)
+                                            .arg(qs(summary->error.value_or(""))));
         });
-        setInputMode(writable_context_);
+        if (!participant_.publishing())
+            setInputMode(writable_context_);
     });
     timer->start(100);
     auto* operations = page("operations", tr("Operation history"));

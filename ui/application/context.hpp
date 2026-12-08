@@ -12,6 +12,7 @@ struct EntityRef {
 class WorkspaceContext final : public QObject {
     Q_OBJECT
     QString deployment_, session_;
+    uint64_t revision_{};
     std::optional<EntityRef> selection_;
     std::optional<uint64_t> time_;
 
@@ -21,8 +22,10 @@ class WorkspaceContext final : public QObject {
             return;
         deployment_ = std::move(deployment);
         session_ = std::move(session);
+        ++revision_;
         selection_.reset();
         time_.reset();
+        Q_EMIT scopeChanged();
         Q_EMIT selectionChanged();
         Q_EMIT timeChanged();
     }
@@ -43,11 +46,15 @@ class WorkspaceContext final : public QObject {
     const auto& time() const {
         return time_;
     }
+    uint64_t revision() const {
+        return revision_;
+    }
     const auto& session() const {
         return session_;
     }
   Q_SIGNALS:
     void selectionChanged();
     void timeChanged();
+    void scopeChanged();
 };
 } // namespace ui

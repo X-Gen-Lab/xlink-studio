@@ -108,7 +108,7 @@ std::optional<std::vector<TransactionSnapshot>> TransactionPresenter::updates() 
     return rows;
 }
 TransactionWorkspace::TransactionWorkspace(const Deployment& deployment,
-                                           std::shared_ptr<SessionController> sessions, Path store)
+                                           std::shared_ptr<SessionCatalog> sessions, Path store)
     : presenter_(std::move(sessions)), deployment_(deployment), store_(std::move(store)) {
     auto* box = new QVBoxLayout(this);
     auto* form = new QFormLayout;

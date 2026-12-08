@@ -1,5 +1,5 @@
 #include "connection.hpp"
-#include "capabilities.hpp"
+#include "studio/application/connection_capability.hpp"
 #include <QtWidgets>
 #include <set>
 namespace ui {
@@ -65,15 +65,15 @@ std::optional<ConnectionChoice> chooseConnection(QWidget* parent, const Deployme
         if (index < 0)
             return;
         const auto& caps = providers().at(size_t(index));
-        auto available = [&](SendCapability kind) {
-            return CapabilityRegistry::configure(kind, caps, d, iface.currentData().toUInt())
-                       .availability == Availability::Configurable;
+        auto available = [&](CapabilityKind kind) {
+            return configure_send(kind, caps, d, iface.currentData().toUInt()).availability ==
+                   CapabilityAvailability::Configurable;
         };
         mode.clear();
         mode.addItem(p == "virtual" ? "Simulator" : p == "replay" ? "Replay" : "Observer");
-        if (available(SendCapability::Raw))
+        if (available(CapabilityKind::RawTransmit))
             mode.addItem("Participant");
-        if (available(SendCapability::Sample))
+        if (available(CapabilityKind::SamplePublish))
             mode.addItem("Participant · SAMPLE");
         form.setRowVisible(&baud, p == "uart");
         form.setRowVisible(&port, p == "udp" || p == "tcp");

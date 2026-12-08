@@ -51,7 +51,7 @@ Path filePath(QLineEdit* e) {
     return std::filesystem::u8path(e->text().trimmed().toStdString());
 }
 } // namespace
-StreamWorkspace::StreamWorkspace(const Deployment& d, std::shared_ptr<SessionController> sessions,
+StreamWorkspace::StreamWorkspace(const Deployment& d, std::shared_ptr<SessionCatalog> sessions,
                                  Path store)
     : deployment_(d), presenter_(std::move(sessions)), store_(std::move(store)) {
     auto* box = new QVBoxLayout(this);

@@ -1,3 +1,4 @@
+#include "../../application/report_query.hpp"
 #include "../../workbench/window.hpp"
 #include "default.hpp"
 namespace ui {
@@ -37,12 +38,12 @@ void MainWindow::buildNetwork() {
     report->setReadOnly(true);
     panels->addWidget(report);
     net->addWidget(panels);
-    auto* reader = new QProcess(report);
+    auto* reader = new ReportQuery(report);
+    reader->display = [report](bool, QString text) { report->setPlainText(text); };
     auto inspect = [=, this] {
         int index = mode->currentIndex();
         panels->setCurrentIndex(index == 0 ? 0 : 1);
-        if (reader->state() != QProcess::NotRunning)
-            reader->kill();
+        reader->cancel();
         if (index == 0)
             return;
         try {
@@ -53,21 +54,11 @@ void MainWindow::buildNetwork() {
                     return;
                 }
                 report->setPlainText(tr("Reading capture…"));
-                reader->setProperty("session", context_.session());
-                auto cli = QCoreApplication::applicationDirPath() + "/xlink-cli";
-#ifdef Q_OS_WIN
-                cli += ".exe";
-#endif
-                if (reader->state() != QProcess::NotRunning) {
-                    report->setPlainText(
-                        tr("Previous query is closing. Select Inspect to refresh."));
-                    return;
-                }
                 QStringList args{"topology", "--session",
                                  QString::fromStdString(viewed_archive_.string())};
                 if (auto time = context_.time())
                     args << "--through-us" << QString::number(*time);
-                reader->start(cli, args);
+                reader->run(args);
             } else if (index == 2) {
                 QStringList rows;
                 for (const auto& session : sessions_->catalog())
@@ -88,23 +79,15 @@ void MainWindow::buildNetwork() {
             report->setPlainText(qs(e.what()));
         }
     };
-    connect(reader, &QProcess::finished, this, [=, this](int code, QProcess::ExitStatus) {
-        if (mode->currentIndex() == 1 &&
-            reader->property("session").toString() == context_.session())
-            report->setPlainText(QString::fromUtf8(code ? reader->readAllStandardError()
-                                                        : reader->readAllStandardOutput()));
-    });
-    connect(reader, &QProcess::errorOccurred, this, [=] {
-        if (mode->currentIndex() == 1)
-            report->setPlainText(reader->errorString());
-    });
     connect(mode, &QComboBox::currentIndexChanged, this, inspect);
     connect(refresh, &QPushButton::clicked, this, inspect);
-    connect(&context_, &WorkspaceContext::selectionChanged, this, [=, this] {
-        if (mode->currentIndex() == 1 &&
-            reader->property("session").toString() != context_.session())
-            report->setPlainText(tr("Select Inspect for the current session."));
-    });
+    auto invalidate = [=] {
+        reader->cancel();
+        if (mode->currentIndex() == 1)
+            report->setPlainText(tr("Select Inspect for the current session and time."));
+    };
+    connect(&context_, &WorkspaceContext::scopeChanged, this, invalidate);
+    connect(&context_, &WorkspaceContext::timeChanged, this, invalidate);
 }
 
 } // namespace ui

@@ -1,5 +1,4 @@
 #include "main_window.hpp"
-#include "../application/capabilities.hpp"
 #include "../application/connection.hpp"
 #include "window.hpp"
 namespace ui {
@@ -129,7 +128,6 @@ void MainWindow::launch(std::string source, Deployment d, Simulation sim, uint64
         showInput(*view);
 }
 void MainWindow::showInput(const InputView& view) {
-    releaseRaw();
     setInputMode(false);
     runner_ = view.worker;
     current_input_ = view.id;
@@ -141,7 +139,7 @@ void MainWindow::showInput(const InputView& view) {
     fields_->clear();
     bytes_->clear();
     selected_ = nullptr;
-    requested_.reset();
+    lookup_.invalidate();
     projection(*view.deployment);
     connection_->setText(qs(source_ + " / " + view.deployment->link_label()));
     status_->setText(tr("Running"));
@@ -163,7 +161,7 @@ void MainWindow::open_replay() {
     workbench_.open("replay");
 }
 void MainWindow::show_bytes(uint64_t id, int start, int length) {
-    requested_.reset();
+    lookup_.invalidate();
     if (auto* frame = traffic_.frame(id)) {
         renderBytes(*frame, start, length);
         return;
@@ -172,37 +170,18 @@ void MainWindow::show_bytes(uint64_t id, int start, int length) {
         bytes_->setPlainText(tr("Record has left the live cache. No archive was configured."));
         return;
     }
-    requested_ = Lookup{id, start, length, context_.session(), viewed_archive_};
+    lookup_.request(viewed_archive_, id, start, length);
     bytes_->setPlainText(tr("Reading capture…"));
     pollLookup();
 }
 void MainWindow::pollLookup() {
-    if (reading_ && lookup_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        auto old = *reading_;
-        reading_.reset();
-        try {
-            auto frame = lookup_.get();
-            if (requested_ && requested_->record == old.record &&
-                requested_->session == old.session && context_.session() == old.session) {
-                auto display = *requested_;
-                requested_.reset();
-                if (frame)
-                    renderBytes(*frame, display.start, display.length);
-                else
-                    bytes_->setPlainText(tr("Record unavailable in archive"));
-            }
-        } catch (const std::exception& e) {
-            if (requested_ && requested_->session == old.session &&
-                requested_->record == old.record) {
-                requested_.reset();
-                bytes_->setPlainText(QString::fromUtf8(e.what()));
-            }
-        }
-    }
-    if (!reading_ && requested_) {
-        reading_ = requested_;
-        lookup_ = std::async(std::launch::async,
-                             [r = *reading_] { return archive_frame(r.file, r.record); });
+    if (auto result = lookup_.poll()) {
+        if (!result->error.empty())
+            bytes_->setPlainText(qs(result->error));
+        else if (result->frame)
+            renderBytes(*result->frame, result->start, result->length);
+        else
+            bytes_->setPlainText(tr("Record unavailable in archive"));
     }
 }
 void MainWindow::renderBytes(const Frame& frame, int start, int length) {
@@ -260,13 +239,12 @@ void MainWindow::select(int row) {
     }
 }
 void MainWindow::drain() {
-    if (raw_closing_.valid() &&
-        raw_closing_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-        guard([this] {
-            raw_closing_.get();
+    guard([this] {
+        participant_.pollClose();
+        if (!participant_.closing() && !participant_.publishing())
             if (auto next = std::exchange(pending_connection_, {}))
                 applyConnection(*next);
-        });
+    });
     pollLookup();
     sessions_->poll();
     if (session_list_->isVisible()) {
@@ -406,7 +384,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     releaseRaw();
     bool rpc = transactions_->quiesce(), stream = streams_->quiesce();
     setEnabled(false);
-    if (sessions_->inputsRunning() || !rpc || !stream || raw_closing_.valid()) {
+    if (sessions_->inputsRunning() || !rpc || !stream || participant_.closing() ||
+        participant_.publishing()) {
         event->ignore();
         if (!closing_) {
             closing_ = true;
@@ -424,24 +403,19 @@ void MainWindow::setInputMode(bool writable) {
     writable_context_ = writable;
     transactions_->setEnabled(writable);
     streams_->setEnabled(writable);
-    auto update = [&](QPushButton* button, SendCapability kind) {
-        auto capability = CapabilityRegistry::active(kind, writable, raw_session_, sample_flow_,
-                                                     publication_.valid());
-        button->setEnabled(capability.availability == Availability::Authorized);
-        button->setToolTip(tr(capability.reason));
+    auto update = [&](QPushButton* button, CapabilityKind kind) {
+        auto reason = participant_.unavailable(kind, writable);
+        button->setEnabled(!reason);
+        button->setToolTip(reason ? tr(reason) : tr("The Host checks each submission."));
     };
-    update(raw_send_, SendCapability::Raw);
-    update(publish_, SendCapability::Sample);
+    update(raw_send_, CapabilityKind::RawTransmit);
+    update(publish_, CapabilityKind::SamplePublish);
 }
 void MainWindow::releaseRaw() {
-    if (!raw_session_)
-        return;
-    auto id = std::exchange(raw_session_, 0);
-    raw_closing_ =
-        std::async(std::launch::async, [controller = sessions_, id] { controller->detach(id); });
+    participant_.stop();
+    connected_.reset();
     raw_send_->setEnabled(false);
     publish_->setEnabled(false);
-    sample_flow_.reset();
 }
 void MainWindow::connectionDialog() {
     auto choice = chooseConnection(this, project_);
@@ -461,41 +435,19 @@ void MainWindow::applyConnection(const ConnectionChoice& choice) {
     }
     if (choice.mode.startsWith("Participant")) {
         releaseRaw();
-        if (raw_closing_.valid()) {
+        if (participant_.closing() || participant_.publishing()) {
             pending_connection_ = choice;
             status_->setText(tr("Waiting for the previous connection to drain…"));
             return;
         }
-        auto ingress = project_.ingress(choice.interface);
-        PortConfig port{choice.source.toStdString(), ingress, PortMode::Participant, choice.node};
-        if (choice.sample) {
-            raw_session_ = sessions_->attachSample(project_, port, choice.sample);
-            sample_flow_ = choice.sample;
-        } else
-            raw_session_ = sessions_->attachRaw(
-                project_, port, {choice.interface, choice.node, choice.can, choice.fd});
-        runner_ = std::make_shared<Runner>();
-        current_input_ = "participant/" + std::to_string(raw_session_);
-        viewed_archive_.clear();
-        requested_.reset();
-        traffic_.clear();
-        fields_->clear();
-        bytes_->clear();
-        projection(project_);
-        raw_interface_ = choice.interface;
-        source_ = port.source;
-        connection_->setText(tr("Participant · %1").arg(choice.source));
-        can_->setText(QString("0x%1").arg(choice.can, 0, 16));
-        fd_->setChecked(choice.fd);
-        setInputMode(true);
-        if (sample_flow_)
-            sample_status_->setText(
-                tr("Authorized flow %1 · %2").arg(*sample_flow_).arg(choice.source));
-        workbench_.open(sample_flow_ ? "publisher" : "console");
+        participant_.open(project_, choice);
+        connected_ = choice;
+        showParticipant();
         return;
     }
     auto doc = project_.document;
-    if (!explicit_project_ || (choice.provider != "socketcan" && choice.provider != "qtcan")) {
+    if (!project_service_.loaded() ||
+        (choice.provider != "socketcan" && choice.provider != "qtcan")) {
         doc["flows"] = Json::array();
         if (doc.at("format") == 2)
             doc["bindings"] = Json::array();
@@ -504,25 +456,45 @@ void MainWindow::applyConnection(const ConnectionChoice& choice) {
         doc["link"] = choice.source.toStdString();
     launch(choice.source.toStdString(), Deployment::parse(doc), {}, 0, choice.interface);
 }
+void MainWindow::showParticipant() {
+    if (!connected_ || !participant_.id())
+        return;
+    const auto& choice = *connected_;
+    runner_ = std::make_shared<InputRunner>();
+    current_input_ = "participant/" + std::to_string(participant_.id());
+    viewed_archive_.clear();
+    lookup_.invalidate();
+    traffic_.clear();
+    fields_->clear();
+    bytes_->clear();
+    projection(project_);
+    source_ = choice.source.toStdString();
+    connection_->setText(tr("Participant · %1").arg(choice.source));
+    can_->setText(QString("0x%1").arg(choice.can, 0, 16));
+    fd_->setChecked(choice.fd);
+    setInputMode(true);
+    if (participant_.sample())
+        sample_status_->setText(
+            tr("Authorized flow %1 · %2").arg(*participant_.sample()).arg(choice.source));
+    workbench_.open(participant_.sample() ? "publisher" : "console");
+}
 void MainWindow::openProject(const Path& file) {
     pending_connection_.reset();
-    auto d = Deployment::load(file);
-    Engine valid(d);
+    project_service_.open(file);
+    const auto& d = project_service_.current();
     sessions_->stopInputs();
-    runner_ = std::make_shared<Runner>();
+    runner_ = std::make_shared<InputRunner>();
     current_input_.clear();
     viewed_archive_.clear();
-    requested_.reset();
+    lookup_.invalidate();
     releaseRaw();
     setInputMode(true);
     sessions_->armCapture({});
     source_.clear();
     replay_.clear();
-    project_ = d;
     editor_->load(d);
     transactions_->projectChanged();
     streams_->projectChanged();
-    explicit_project_ = true;
     traffic_.clear();
     scope_->clear();
     fields_->clear();
@@ -620,8 +592,10 @@ void MainWindow::buildToolbar() {
     action(QObject::tr("Stop"), [&] {
         pending_connection_.reset();
         runner_->requestStop();
-        releaseRaw();
-        setInputMode(true);
+        if (connected_ && current_input_ == "participant/" + std::to_string(participant_.id())) {
+            releaseRaw();
+            setInputMode(true);
+        }
         status_->setText(tr("Stop requested"));
     });
     status_ = new QLabel(QObject::tr("Ready"));

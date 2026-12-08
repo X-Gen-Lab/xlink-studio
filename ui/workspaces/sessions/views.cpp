@@ -35,6 +35,11 @@ void MainWindow::buildSessions() {
     rep->addWidget(session_list_);
     connect(session_list_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* row) {
         guard([&] {
+            if (connected_ &&
+                row->text(0) == qs("participant/" + std::to_string(participant_.id()))) {
+                showParticipant();
+                return;
+            }
             auto view = sessions_->input(row->text(0).toStdString());
             if (!view) {
                 status_->setText(tr("Select a running input session or open its recording."));
@@ -51,6 +56,7 @@ void MainWindow::buildSessions() {
     rep->addWidget(events);
     auto result = std::make_shared<std::future<Json>>();
     auto selected = std::make_shared<Path>();
+    auto revision = std::make_shared<uint64_t>();
     auto offset = std::make_shared<std::streamoff>(0);
     auto complete = std::make_shared<bool>(false);
     connect(review, &QPushButton::clicked, this, [=, this] {
@@ -58,8 +64,9 @@ void MainWindow::buildSessions() {
             status_->setText(tr("Open a recorded session."));
             return;
         }
-        if (*selected != viewed_archive_ || *complete) {
+        if (*selected != viewed_archive_ || *revision != context_.revision() || *complete) {
             *selected = viewed_archive_;
+            *revision = context_.revision();
             *offset = 0;
             *complete = false;
         }
@@ -103,8 +110,16 @@ void MainWindow::buildSessions() {
             return;
         review->setEnabled(true);
         guard([&] {
+            if (*revision != context_.revision()) {
+                try {
+                    result->get();
+                } catch (const std::exception&) {
+                }
+                return;
+            }
             auto page = result->get();
-            if (*selected != viewed_archive_ || source_ != "replay")
+            if (*revision != context_.revision() || *selected != viewed_archive_ ||
+                source_ != "replay")
                 return;
             *offset = page.at("next").get<int64_t>();
             *complete = page.at("complete");
@@ -120,9 +135,11 @@ void MainWindow::buildSessions() {
         });
     });
     timer->start(100);
+    connect(&context_, &WorkspaceContext::scopeChanged, events, &QTreeWidget::clear);
     connect(events, &QTreeWidget::itemActivated, this, [=, this](QTreeWidgetItem* item) {
         guard([&] {
-            if (*selected != viewed_archive_ || source_ != "replay")
+            if (*revision != context_.revision() || *selected != viewed_archive_ ||
+                source_ != "replay")
                 return;
             auto e = Json::parse(item->data(0, Qt::UserRole).toString().toStdString());
             workbench_.inspect(qs(e.at("kind")), tr("Recorded event"), qs(e.dump(2)));
