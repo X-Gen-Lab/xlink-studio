@@ -1,9 +1,9 @@
 #pragma once
 #include "studio/host.hpp"
 #include <stdexcept>
+#include <xlink/bindings/can/endpoint.h>
 #include <xlink/codec/compact.h>
-#include <xlink/runtime/endpoint.h>
-#include <xlink/runtime/kernel.h>
+#include <xlink/xlink.h>
 namespace studio {
 inline void checked(xlink_status_t result, const char* operation) {
     if (result != XLINK_OK)
@@ -16,7 +16,10 @@ class Peer {
     const Flow& flow;
     const Schema& schema;
     const ChannelBinding& binding;
-    xlink_kernel_t kernel{};
+    xlink_t runtime{};
+    xlink_config_t runtime_config{};
+    uint64_t generations[2]{};
+    uint32_t sequence{};
     xlink_kernel_node_t nodes[2]{};
     xlink_kernel_flow_t contract{};
     xlink_kernel_slot_t slot{};
@@ -29,7 +32,7 @@ class Peer {
     uint64_t now{};
     Peer(const Peer&) = delete;
     Peer(const Flow& f, const Schema& s, const ChannelBinding& channel, bool publisher,
-         xlink_kernel_receive_fn receive, void* context)
+         xlink_kernel_receive_fn receive, void* context, xlink_messaging_send_fn send = nullptr)
         : flow(f), schema(s), binding(channel), payload(s.size) {
         nodes[0].id = publisher ? f.source.node : f.destination.node;
         nodes[1].id = publisher ? f.destination.node : f.source.node;
@@ -46,6 +49,7 @@ class Peer {
         const bool sample = contract.kind == XLINK_KERNEL_SAMPLE;
         contract.window = sample ? 65535 : 0;
         contract.traffic_class = sample ? XLINK_KERNEL_REALTIME : XLINK_KERNEL_TRANSACTIONAL;
+        contract.timed = send != nullptr;
         contract.receive = receive;
         contract.context = context;
         if (!publisher) {
@@ -62,10 +66,14 @@ class Peer {
         config.peer_count = 1;
         config.now = [](void* p) { return static_cast<Peer*>(p)->now; };
         config.clock_context = this;
-        checked(xlink_kernel_init(&kernel, &config), "initialize kernel");
-        checked(xlink_kernel_bind(&kernel, f.source.node, f.source.generation), "bind source");
-        checked(xlink_kernel_bind(&kernel, f.destination.node, f.destination.generation),
-                "bind destination");
+        generations[0] = publisher ? f.source.generation : f.destination.generation;
+        generations[1] = publisher ? f.destination.generation : f.source.generation;
+        runtime_config.kernel = &config;
+        runtime_config.node_generations = generations;
+        runtime_config.sample_sequences = &sequence;
+        runtime_config.send_sample = send;
+        runtime_config.send_context = context;
+        checked(xlink_init(&runtime, &runtime_config), "initialize SDK runtime");
         lane.can_id = binding.can;
         lane.peer = nodes[1].id;
         lane.channel = 1;
@@ -84,17 +92,17 @@ class Peer {
         mapping.target_generation = f.destination.generation;
         mapping.flow_id = f.id;
         mapping.requirements = XLINK_TRANSPORT_TRUSTED_LINK;
-        checked(xlink_transport_endpoint_init(&endpoint, &kernel, binding.interface, &mapping, 1),
-                "initialize endpoint");
+        if (send)
+            return; // Native publication sends a Canonical view straight to the CAN binding.
+        auto status = xlink_transport_endpoint_init(&endpoint, &runtime.kernel, binding.interface,
+                                                    &mapping, 1);
+        if (status != XLINK_OK) {
+            xlink_deinit(&runtime);
+            checked(status, "initialize endpoint");
+        }
     }
     ~Peer() {
-        for (const auto& a : {flow.source, flow.destination}) {
-            xlink_kernel_quiesce(&kernel, a.node, a.generation);
-            size_t work{};
-            xlink_kernel_step(&kernel, 8, &work);
-            xlink_kernel_unbind(&kernel, a.node, a.generation);
-        }
-        xlink_kernel_deinit(&kernel);
+        xlink_deinit(&runtime);
     }
 };
 } // namespace studio

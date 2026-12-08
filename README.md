@@ -1,6 +1,6 @@
 # XLink Studio
 
-XLink Next 的 C++20 / Qt 6 嵌入式通信工程工作台。GUI、命令行与 Python 自动化共用 Host Engine、部署校验、记录和回放。Studio 0.11.0 使用 XLink SDK 2.3.0，在 Classic CAN 和 CAN FD 上提供单跳可靠通信、对象传输，以及静态多跳 RPC、组播和跨域代理。[路由与网关操作手册](docs/network.md)
+XLink Next 的 C++20 / Qt 6 嵌入式通信工程工作台。GUI、命令行与 Python 自动化共用 Host Engine、部署校验、记录和回放。Studio 0.12.0 使用 XLink SDK 3.0.0，在 Classic CAN 和 CAN FD 上提供单跳可靠通信、对象传输，以及静态多跳 RPC、组播和跨域代理。[路由与网关操作手册](docs/network.md)
 [工作台导航、分屏和快捷键](docs/workbench.md)
 
 单跳对象传输支持文件源、接收清单、SHA-256 校验与 Qt Streams 页面。[双端命令和检查点恢复](docs/streams.md)
@@ -64,13 +64,23 @@ python3 tools/performance.py ./build/xlink-cli
 
 PCAPNG 使用标准 SocketCAN 链路类型，附带原始记录号、丢帧统计与相对时间说明。跨平台二进制从 CI 的 Artifacts 获取；Linux 需要相应运行库。工程可在同一虚拟会话和回放中观察多个接口，物理输入也可通过独立窗口并行观察。Scope 可按接口、Flow 和字段固定多条曲线。
 
-## 生成 C11 与 Python 载荷编解码器
+## 生成部署与 Schema
+
+```sh
+python3 tools/generate_deployment.py build-sdk/src/examples/generated/deployment.yaml --output build/generated
+./build/xlink-cli validate --project build/generated/manifest.json
+./build/xlink-cli sdk-deployment --manifest build/generated/manifest.json
+```
+
+生成 YAML 需要上游固定的 PyYAML 6.0.3，JSON 输入只需要 Python 与 C11 编译器。工作台通过 Open project 打开生成的 `manifest.json`，同时载入 `resource_report.json` 与官方 CAN 投影。所有声明的 Flow 都保留在证据中。当前能运行的投影范围由上游的 `studio.omitted_flows` 标注。 [迁移合同](docs/sdk3-migration.md)
+
+### 导出历史 C11 与 Python 载荷
 
 ```sh
 python3 tools/generate_codecs.py --cli ./build/xlink-cli --project examples/chassis/chassis.xlink.json --flow 70001 --name Velocity --out build/codecs
 ```
 
-SDK 2.3 已将载荷生成器归档。bootstrap 单独取得该工具的固定 Git 对象，随后可离线生成 C/Python 载荷代码。使用自定义 SDK 目录时传入 `--sdk-source 对应目录/src`。Studio 导出具有明确字段偏移的定长载荷。输出的 C 和 Python 类型使用原始整数，缩放和物理单位保留在 Studio 的 Schema。Qt Schema 页也可以单独导出 IDL。
+历史载荷导出按需从固定 Git 对象读取原 IDL 工具。一旦对象存在，本命令可离线运行。使用自定义 SDK 目录时传入 `--sdk-source 对应目录/src`。Studio 导出具有明确字段偏移的定长载荷。输出的 C 和 Python 类型使用原始整数，缩放和物理单位保留在 Studio 的 Schema。Qt Schema 页也可以单独导出 IDL。
 
 ## 自动化与验证
 
@@ -81,4 +91,4 @@ SDK 2.3 已将载荷生成器归档。bootstrap 单独取得该工具的固定 G
 - [架构、证据边界与阶段验收](docs/architecture.md)
 - [协议与采集合同测试](tests/contract.py)
 - [Linux / Windows 构建与 vcan 验证](.github/workflows/build.yml)
-- [XLink Next 规范](https://github.com/X-Gen-Lab/xgen-link/tree/4c02983a99954e30453d18a4f8bb531def646fd2/docs/specification)
+- [XLink Next 规范](https://github.com/X-Gen-Lab/xgen-link/tree/9b788ff74d418c78e49a462bdba0dd1d674ccd4d/docs/specification)

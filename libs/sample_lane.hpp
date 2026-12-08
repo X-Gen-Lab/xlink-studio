@@ -2,7 +2,7 @@
 #include "peer.hpp"
 #include "studio/runtime/component.hpp"
 #include "studio/runtime/session.hpp"
-#include <xlink/transport/tx.h>
+#include <xlink/bindings/can/tx.h>
 
 namespace studio {
 using Now = std::function<MonoTime()>;
@@ -45,6 +45,7 @@ class SampleLane final : public IRuntimeComponent {
     static xlink_transport_offer_t offer(void*, const xlink_transport_frame_t*,
                                          xlink_transport_ticket_t) noexcept;
     static void release(void*, xlink_status_t);
+    static xlink_status_t send(void*, const xlink_canonical_record_t*, uint64_t) noexcept;
     xlink_status_t submit(MonoTime);
     bool cancel(std::string reason);
 };

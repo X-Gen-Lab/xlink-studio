@@ -106,8 +106,8 @@ ProjectEditor::ProjectEditor(QWidget* parent) : QWidget(parent) {
     schemas_ = new QComboBox;
     schemas_->setObjectName("schemaPicker");
     bar->addWidget(schemas_, 1);
-    auto* add = new QPushButton(tr("Add field"));
-    auto* del = new QPushButton(tr("Remove field"));
+    auto* add = add_field_ = new QPushButton(tr("Add field"));
+    auto* del = remove_field_ = new QPushButton(tr("Remove field"));
     bar->addWidget(add);
     bar->addWidget(del);
     outer->addLayout(bar);
@@ -138,6 +138,9 @@ ProjectEditor::ProjectEditor(QWidget* parent) : QWidget(parent) {
     changes_ = new QPlainTextEdit;
     changes_->setReadOnly(true);
     tabs->addTab(changes_, tr("Deployment diff"));
+    sdk_report_ = new QPlainTextEdit;
+    sdk_report_->setReadOnly(true);
+    tabs->addTab(sdk_report_, tr("SDK deployment"));
     outer->addWidget(tabs);
     status_ = new QLabel;
     status_->setWordWrap(true);
@@ -293,17 +296,17 @@ void ProjectEditor::editResource(const QModelIndex& index, const QPoint& pos) {
     auto* findRefs = menu.addAction(tr("Find references"));
     auto* go = menu.addAction(tr("Go to referenced definition"));
     auto* create = menu.addAction(tr("Create object…"));
-    create->setEnabled(object.is_array());
+    create->setEnabled(!source_->isReadOnly() && object.is_array());
     auto* edit = menu.addAction(tr("Edit definition…"));
-    edit->setEnabled(!object.is_array());
+    edit->setEnabled(!source_->isReadOnly() && !object.is_array());
     auto* copy = menu.addAction(tr("Duplicate…"));
-    copy->setEnabled(!object.is_array());
+    copy->setEnabled(!source_->isReadOnly() && !object.is_array());
     auto* rename = menu.addAction(tr("Rename…"));
-    rename->setEnabled(object.contains("name"));
+    rename->setEnabled(!source_->isReadOnly() && object.contains("name"));
     auto* impact = menu.addAction(tr("Check removal impact"));
     impact->setEnabled(!object.is_array());
     auto* remove = menu.addAction(tr("Remove…"));
-    remove->setEnabled(!object.is_array());
+    remove->setEnabled(!source_->isReadOnly() && !object.is_array());
     auto* chosen = menu.exec(pos);
     if (!chosen)
         return;
@@ -401,6 +404,13 @@ void ProjectEditor::editResource(const QModelIndex& index, const QPoint& pos) {
 }
 void ProjectEditor::load(const Deployment& d) {
     base_ = draft_ = d.document;
+    const bool generated = d.document.contains("sdk_deployment");
+    source_->setReadOnly(generated);
+    add_field_->setEnabled(!generated);
+    remove_field_->setEnabled(!generated);
+    sdk_report_->setPlainText(generated
+        ? QString::fromStdString(d.document.at("sdk_deployment").dump(2))
+        : tr("Open an SDK-generated manifest.json to inspect declared flows and resource budgets."));
     writeSource();
     refresh();
 }
@@ -431,8 +441,10 @@ void ProjectEditor::refresh(int preferred) {
                 QList<QStandardItem*> row;
                 for (int c = 0; c < 5; ++c) {
                     Json v = f.value(keys[c], c == 4 ? Json(1) : Json(""));
-                    row << new QStandardItem(
+                    auto* field = new QStandardItem(
                         QString::fromStdString(v.is_string() ? v.get<std::string>() : v.dump()));
+                    field->setEditable(!source_->isReadOnly());
+                    row << field;
                 }
                 fields_->appendRow(row);
             }
@@ -460,7 +472,9 @@ void ProjectEditor::reflect() {
             bytes.prepend(tr("%1 bytes · little endian").arg(s.size));
         }
         layout_->setPlainText(bytes.join("\n"));
-        status_->setText(tr("Validated · draft"));
+        status_->setText(source_->isReadOnly()
+                             ? tr("Generated from SDK deployment. Edit the upstream source and regenerate.")
+                             : tr("Validated · draft"));
     } catch (const std::exception& e) {
         layout_->clear();
         status_->setText(tr("Draft · %1").arg(QString::fromUtf8(e.what())));
@@ -522,7 +536,8 @@ void addGeneratorAction(QWidget* parent, QVBoxLayout* tools) {
     QObject::connect(proc, &QProcess::finished, parent, [=](int code, QProcess::ExitStatus status) {
         run->setEnabled(true);
         if (code == 0 && status == QProcess::NormalExit)
-            output->setText(QObject::tr("Generated · %1").arg(proc->property("output").toString()));
+            output->setText(QObject::tr("Open the generated manifest at %1")
+                                .arg(QDir(proc->property("output").toString()).filePath("manifest.json")));
     });
 }
 } // namespace ui

@@ -1,5 +1,6 @@
 #include "default.hpp"
 #include "studio/host.hpp"
+#include "studio/deployment/sdk_manifest.hpp"
 #include "studio/services/topology.hpp"
 #include <algorithm>
 #include <charconv>
@@ -489,6 +490,8 @@ Deployment Deployment::example() {
 }
 Deployment Deployment::load(const Path& p) {
     auto root = read_json(p);
+    if (SdkDeployment::recognizes(root))
+        return SdkDeployment::load(p, std::move(root)).project();
     if (!root.contains("workspace_format"))
         return parse(root);
     require(root.at("workspace_format") == 1, "unsupported workspace format");

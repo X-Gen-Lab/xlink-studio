@@ -33,24 +33,13 @@ if head != sdk["commit"]:
 if subprocess.check_output(["git", "-C", src, "status", "--porcelain", "--untracked-files=no"]):
     raise SystemExit("Pinned SDK has modified tracked files.")
 
-# The payload generator is an archived build tool. Keep its Git object available
-# for offline use without checking out or compiling the historical runtime.
-generator = sources["payload_generator"]
-generator_path = f"{generator['commit']}:{generator['path']}"
-if subprocess.run(["git", "-C", src, "cat-file", "-e", generator_path],
-                  stderr=subprocess.DEVNULL).returncode:
-    run("git", "-C", src, "fetch", "--no-tags", "--depth=1", sources["repository"],
-        f"{generator['commit']}:refs/studio-tools/payload-idl")
 
 build = root / "build"
 install = root / "install"
-modules = ("CODEC", "TRANSPORT", "MESSAGING", "NETWORK", "GATEWAY", "TIME", "SECURITY", "MANAGEMENT")
 on_test = "ON" if args.test else "OFF"
 on_linux = "ON" if platform.system() == "Linux" else "OFF"
-options = [f"-DXLINK_BUILD_{module}=ON" for module in modules]
-run("cmake", "-S", src, "-B", build, *options, f"-DXLINK_BUILD_SECURITY_LINUX={on_linux}",
+run("cmake", "-S", src, "-B", build, "-DXLINK_PROFILE=full", f"-DXLINK_BUILD_SECURITY_LINUX={on_linux}",
     f"-DXLINK_BUILD_TESTS={on_test}", f"-DXLINK_BUILD_EXAMPLES={on_test}",
-    *(["-DXLINK_TEST_GTEST=ON"] if args.test else []),
     "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={install}")
 run("cmake", "--build", build, "--config", "Release", "--parallel", "4")
 if args.test:

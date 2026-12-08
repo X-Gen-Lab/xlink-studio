@@ -22,6 +22,12 @@ def main():
     pin=generator["commit"]
     # Read the generator directly from the pinned Git object. Its public generate()
     # function validates identifiers, field types and complete schema before output.
+    archived=f"{pin}:{script}"
+    if subprocess.run(["git", "-C", str(src), "cat-file", "-e", archived],
+                      stderr=subprocess.DEVNULL).returncode:
+        repository=json.loads(lock.read_text(encoding="utf-8"))["repository"]
+        subprocess.run(["git", "-C", str(src), "fetch", "--no-tags", "--depth=1", repository,
+                        f"{pin}:refs/studio-tools/payload-idl"], check=True)
     content=subprocess.check_output(["git","-C",str(src),"show",f"{pin}:{script}"])
     command=[str(a.cli.resolve()),"idl","--project",str(a.project),"--flow",str(a.flow),"--name",a.name]
     schema=json.loads(subprocess.check_output(command,text=True))

@@ -1,4 +1,5 @@
 #pragma once
+#include "application_runtime.hpp"
 #include "sample_lane.hpp"
 #include "stream_store.hpp"
 #include <condition_variable>
@@ -42,6 +43,7 @@ class StreamSlot {
     std::string deployment_;
     std::optional<uint64_t> last_incoming_;
     xlink_stream_t stream_{};
+    mutable ApplicationRuntime runtime_;
     xlink_stream_config_t config_{};
     xlink_stream_receive_t sink_{write, finish};
     TransferSnapshot row_;
@@ -58,7 +60,7 @@ class StreamSlot {
     static xlink_status_t write(void*, uint32_t, const uint8_t*, uint16_t) noexcept;
     static xlink_status_t finish(void*, uint32_t) noexcept;
 
-    void advance(const xlink_stream_progress_t&, MonoTime);
+    void advance(const xlink_stream_progress_t&);
     void update(const xlink_stream_progress_t&, MonoTime);
 
   public:

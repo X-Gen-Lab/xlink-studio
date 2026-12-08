@@ -1,0 +1,279 @@
+{
+  "format": 1,
+  "name": "generated_robot",
+  "runtimes": [
+    {
+      "name": "controller",
+      "domain": 1,
+      "device": "motion_board",
+      "clock": "example_clock",
+      "send": "example_send",
+      "capabilities": [
+        "can"
+      ],
+      "capacity": {
+        "copy_bytes": 512,
+        "tx_records": 3,
+        "rx_records": 2,
+        "pending": 1,
+        "history": 0,
+        "streams": 0
+      }
+    },
+    {
+      "name": "console",
+      "domain": 1,
+      "device": "linux_console",
+      "clock": "example_clock",
+      "send": "example_send",
+      "capabilities": [
+        "can"
+      ],
+      "capacity": {
+        "copy_bytes": 512,
+        "tx_records": 2,
+        "rx_records": 3,
+        "pending": 0,
+        "history": 2,
+        "streams": 0
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "name": "planner",
+      "runtime": "controller",
+      "id": 257,
+      "generation": 7,
+      "endpoints": [
+        {
+          "name": "speed",
+          "id": 64,
+          "publish": [
+            "velocity"
+          ],
+          "receive": []
+        },
+        {
+          "name": "config",
+          "id": 65,
+          "publish": [
+            "setting"
+          ],
+          "receive": [
+            "setting"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "motor",
+      "runtime": "controller",
+      "id": 258,
+      "generation": 9,
+      "endpoints": [
+        {
+          "name": "speed",
+          "id": 65,
+          "publish": [
+            "velocity"
+          ],
+          "receive": [
+            "velocity"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "monitor",
+      "runtime": "console",
+      "id": 513,
+      "generation": 11,
+      "endpoints": [
+        {
+          "name": "speed",
+          "id": 81,
+          "publish": [],
+          "receive": [
+            "velocity"
+          ]
+        },
+        {
+          "name": "config",
+          "id": 82,
+          "publish": [
+            "setting"
+          ],
+          "receive": [
+            "setting"
+          ]
+        }
+      ]
+    }
+  ],
+  "links": [
+    {
+      "name": "drive_can",
+      "id": 1,
+      "generation": 11,
+      "kind": "can_classic",
+      "runtimes": [
+        "controller",
+        "console"
+      ],
+      "max_record": 96,
+      "trusted": true,
+      "unit_us": 160,
+      "committed": 1,
+      "lower_unit_us": 160,
+      "carry_in_us": 0,
+      "other_us": 100
+    },
+    {
+      "name": "config_fd",
+      "id": 2,
+      "generation": 12,
+      "kind": "can_fd",
+      "runtimes": [
+        "controller",
+        "console"
+      ],
+      "max_record": 96,
+      "trusted": true,
+      "unit_us": 220,
+      "committed": 1,
+      "lower_unit_us": 220,
+      "carry_in_us": 0,
+      "other_us": 100
+    }
+  ],
+  "flows": [
+    {
+      "name": "local_speed",
+      "id": 70001,
+      "source": "planner.speed",
+      "target": "motor.speed",
+      "kind": "sample",
+      "schema": "velocity",
+      "traffic": "realtime",
+      "period_us": 10000,
+      "path": [],
+      "handler": "example_adopt"
+    },
+    {
+      "name": "display_speed",
+      "id": 70002,
+      "source": "motor.speed",
+      "target": "monitor.speed",
+      "kind": "sample",
+      "schema": "velocity",
+      "traffic": "realtime",
+      "period_us": 10000,
+      "deadline_us": 5000,
+      "lifetime_us": 5000,
+      "dispatch_us": 500,
+      "window": 16,
+      "path": [
+        {
+          "link": "drive_can",
+          "to": "console",
+          "can_id": 134218019,
+          "compact": true
+        }
+      ],
+      "handler": "example_adopt"
+    },
+    {
+      "name": "set_limit",
+      "id": 70003,
+      "source": "planner.config",
+      "target": "monitor.config",
+      "kind": "request",
+      "schema": "setting",
+      "traffic": "transactional",
+      "period_us": 100000,
+      "deadline_us": 80000,
+      "dispatch_us": 400,
+      "path": [
+        {
+          "link": "config_fd",
+          "to": "console",
+          "can_id": 268435969
+        }
+      ],
+      "handler": "example_request",
+      "complete": "example_complete",
+      "feedback": "set_limit_reply",
+      "reliable": {
+        "retry_us": 25000,
+        "retry_span_us": 30000,
+        "residence_us": 20000,
+        "service_us": 500,
+        "result_hold_us": 20000,
+        "max_attempts": 2,
+        "history": 2
+      }
+    },
+    {
+      "name": "set_limit_reply",
+      "id": 70004,
+      "source": "monitor.config",
+      "target": "planner.config",
+      "kind": "response",
+      "schema": "setting",
+      "traffic": "realtime",
+      "period_us": 100000,
+      "deadline_us": 20000,
+      "dispatch_us": 400,
+      "path": [
+        {
+          "link": "config_fd",
+          "to": "controller",
+          "can_id": 134218242
+        }
+      ]
+    }
+  ],
+  "schemas": [
+    {
+      "name": "velocity",
+      "id": 1,
+      "version": 1,
+      "fields": [
+        {
+          "name": "linear",
+          "type": "i16",
+          "unit": "mm/s"
+        },
+        {
+          "name": "angular",
+          "type": "i16",
+          "unit": "mrad/s"
+        }
+      ]
+    },
+    {
+      "name": "setting",
+      "id": 2,
+      "version": 1,
+      "fields": [
+        {
+          "name": "limit",
+          "type": "u16"
+        }
+      ]
+    },
+    {
+      "name": "chunk",
+      "id": 3,
+      "version": 1,
+      "fields": [
+        {
+          "name": "bytes",
+          "type": "u8",
+          "count": 16
+        }
+      ]
+    }
+  ]
+}

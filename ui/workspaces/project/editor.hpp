@@ -13,6 +13,8 @@ class ProjectEditor final : public QWidget {
     QLabel* status_;
     studio::Json draft_, base_;
     bool syncing_{};
+    QPlainTextEdit* sdk_report_{};
+    QPushButton *add_field_{}, *remove_field_{};
     void refresh(int preferred = -1);
     void reflect();
     void writeSource();

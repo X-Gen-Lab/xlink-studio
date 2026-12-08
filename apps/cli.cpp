@@ -1,3 +1,4 @@
+#include "studio/deployment/sdk_manifest.hpp"
 #include "session_cli.hpp"
 #include "studio/analysis/query.hpp"
 #include "studio/providers.hpp"
@@ -85,6 +86,7 @@ const char* help = R"(XLink Studio / single-hop diagnostic tools
   xlink-cli session --project FILE [--participant] (--interface NAME [--interface-id ID] | --ports FILE)
                     [--isolation-ref REFERENCE --generation-store FILE] [--echo-service ID] [--accept-event ID] [--capture NEW_DIRECTORY]
   xlink-cli can-devices [--plugin NAME]
+  xlink-cli sdk-deployment --manifest FILE
   xlink-cli analyze --session DIR
   xlink-cli pcapng --session DIR > capture.pcapng
   xlink-cli providers
@@ -177,6 +179,15 @@ int main(int argc, char** argv) {
             std::cout << budget(read_json(path)).dump() << "\n";
             return 0;
         }
+        if (cmd == "sdk-deployment") {
+            auto file = std::filesystem::u8path(args.take("--manifest"));
+            args.done();
+            auto generated = SdkDeployment::load(file, read_json(file));
+            if (generated.projection)
+                generated.project();
+            std::cout << generated.report().dump(2) << "\n";
+            return 0;
+        }
         auto project = args.take("--project");
         auto d = project.empty() ? Deployment::example() : Deployment::load(project);
         if (cmd == "lab-run") {
@@ -257,6 +268,11 @@ int main(int argc, char** argv) {
             Json summary{{"revision", d.revision}, {"flows", d.flows.size()}};
             if (!d.services.empty())
                 summary["services"] = d.services.size();
+            if (d.document.contains("sdk_deployment")) {
+                const auto& origin = d.document.at("sdk_deployment");
+                summary["manifest_sha256"] = origin.at("manifest_sha256");
+                summary["omitted_flows"] = origin.at("manifest").at("studio").at("omitted_flows");
+            }
             std::cout << summary.dump() << "\n";
             return 0;
         }

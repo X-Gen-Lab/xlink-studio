@@ -9,13 +9,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y qt6-base-dev qt6-serialport-dev qt6-serialbus-dev libssl-dev nlohmann-json3-dev libsqlite3-dev ninja-build
       - run: python3 tools/bootstrap.py --test
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install"
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install" -DSTUDIO_SDK_SOURCE="$PWD/build-sdk/src"
       - run: cmake --build build --parallel 3
       - run: ctest --test-dir build --output-on-failure
       - run: python tests/codecs.py build/xlink-cli build-sdk/src
       - name: Build and verify the Qt-free Host
         run: |
-          cmake -S . -B build-headless -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTUDIO_GUI=OFF -DSTUDIO_EXTRA_IO=OFF -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install"
+          cmake -S . -B build-headless -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTUDIO_GUI=OFF -DSTUDIO_EXTRA_IO=OFF -DCMAKE_PREFIX_PATH="$PWD/build-sdk/install" -DSTUDIO_SDK_SOURCE="$PWD/build-sdk/src"
           cmake --build build-headless --parallel 3
           ctest --test-dir build-headless --output-on-failure
       - name: Verify SocketCAN with virtual CAN FD
@@ -36,6 +36,7 @@ jobs:
           python3 tests/participant.py build/xlink-cli vcan0 examples
           python3 tests/stream_cli.py build/xlink-cli vcan0
           python3 tests/transaction_cli.py build/xlink-cli vcan0
+          python3 tests/sdk_manifest.py build/xlink-cli build-sdk/src vcan1
           python3 tests/session_cli.py build/xlink-cli vcan0 examples/velocity.json
           python3 tests/socketcan.py build/xlink-cli vcan0 examples/velocity.json
       - run: cmake --install build --prefix dist

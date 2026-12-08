@@ -49,22 +49,25 @@ RoutedEndpoint::RoutedEndpoint(const NetworkRpc& r, bool incoming, uint32_t resi
 }
 void RoutedEndpoint::start(uint64_t now) {
     now_ = now;
-    checked(xlink_delivery_init(&sdk, &config_, now), "assemble routed delivery");
+    runtime_.configure(
+        NodeIdentity::from(own), [](void* p) { return static_cast<RoutedEndpoint*>(p)->now_; },
+        this);
+    checked(runtime_.openDelivery(sdk, config_, rpc.id, server), "assemble routed runtime");
 }
 RoutedEndpoint::~RoutedEndpoint() {
-    if (sdk.config)
-        xlink_delivery_close(&sdk, now_);
+    if (runtime_.value.config)
+        xlink_deinit(&runtime_.value);
 }
 void RoutedEndpoint::stop(uint64_t now) {
     now_ = now;
     if (work_) {
-        checked(xlink_delivery_resolve(&sdk, *work_, reply_.code, reply_.payload.data(),
-                                       reply_.payload.size(), now),
+        checked(xlink_rpc_reply(&runtime_.value, own.node, *work_, reply_.code,
+                                reply_.payload.data(), reply_.payload.size()),
                 "settle adopted handler on close");
         work_.reset();
     }
-    if (sdk.config)
-        checked(xlink_delivery_close(&sdk, now), "close routed delivery");
+    if (runtime_.value.config)
+        checked(xlink_deinit(&runtime_.value), "close routed delivery");
 }
 xlink_status_t RoutedEndpoint::send(void* ctx, const xlink_canonical_record_t* r,
                                     uint64_t deadline) noexcept try {
@@ -78,7 +81,7 @@ xlink_status_t RoutedEndpoint::ingress(const xlink_canonical_record_t& r, uint64
                      (!r.code && r.payload_size != rpc.response_size))
         return XLINK_DENIED;
     now_ = now;
-    return xlink_delivery_ingress(&sdk, &r, now);
+    return xlink_ingress(&runtime_.value, &r, now, nullptr);
 }
 xlink_status_t RoutedEndpoint::receive(void* ctx, xlink_delivery_token_t token, const uint8_t* data,
                                        uint16_t size) noexcept try {
@@ -121,7 +124,7 @@ xlink_delivery_token_t RoutedEndpoint::submit(const Bytes& data, uint64_t deadli
         throw std::invalid_argument("invalid routed request size, direction or deadline");
     now_ = now;
     xlink_delivery_token_t t{};
-    checked(xlink_delivery_submit(&sdk, 0, data.data(), data.size(), deadline, now, &t),
+    checked(xlink_rpc_call(&runtime_.value, rpc.id, data.data(), data.size(), deadline, &t),
             "submit routed RPC");
     operation_ = t;
     status = XLINK_BUSY;
@@ -132,10 +135,10 @@ xlink_delivery_token_t RoutedEndpoint::submit(const Bytes& data, uint64_t deadli
 void RoutedEndpoint::step(uint64_t now) {
     now_ = now;
     size_t done{};
-    checked(xlink_delivery_step(&sdk, now, 8, &done), "advance routed delivery");
+    checked(xlink_step(&runtime_.value, 8, &done), "advance routed delivery");
     if (work_ && now >= ready_) {
-        checked(xlink_delivery_resolve(&sdk, *work_, reply_.code, reply_.payload.data(),
-                                       reply_.payload.size(), now),
+        checked(xlink_rpc_reply(&runtime_.value, own.node, *work_, reply_.code,
+                                reply_.payload.data(), reply_.payload.size()),
                 "resolve routed service");
         work_.reset();
     }
@@ -143,7 +146,8 @@ void RoutedEndpoint::step(uint64_t now) {
 std::optional<uint64_t> RoutedEndpoint::next(uint64_t now) const {
     std::optional<uint64_t> wake;
     uint64_t t{};
-    if (xlink_delivery_next(&sdk, now, &t) == XLINK_OK)
+    now_ = now;
+    if (xlink_next_deadline(&runtime_.value, &t) == XLINK_OK)
         wake = t;
     if (work_ && (!wake || ready_ < *wake))
         wake = ready_;

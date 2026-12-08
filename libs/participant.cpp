@@ -46,7 +46,7 @@ SampleLane::SampleLane(const Deployment& d, IngressIdentity in, ITransportPort& 
                        const SamplePublication& cfg, Now now, TicketSource& tickets,
                        std::function<void(FrameHandoff)> evidence)
     : peer_(d.flow(cfg.flow), schema(d, d.flow(cfg.flow)), binding(d, in, cfg.flow), true, nullptr,
-            nullptr),
+            this, send),
       port_(port), ingress_(in), now_(std::move(now)), tickets_(tickets),
       evidence_(std::move(evidence)), copied_(peer_.lane.max_record),
       encoded_(peer_.lane.max_record) {
@@ -86,6 +86,7 @@ void SampleLane::begin(SamplePublication cfg) {
         cfg.period_us != lane_.period_us || cfg.residence_us != lane_.residence_us ||
         cfg.lifetime_us != lane_.max_lifetime_us)
         throw std::invalid_argument("sample payload or lane timing contract mismatch");
+    peer_.sequence = cfg.sequence;
     request_ = std::move(cfg);
     result_ = {};
     released_.reset();
@@ -131,23 +132,26 @@ xlink_transport_offer_t SampleLane::offer(void* ctx, const xlink_transport_frame
 void SampleLane::release(void* ctx, xlink_status_t status) {
     static_cast<SampleLane*>(ctx)->released_ = status;
 }
-xlink_status_t SampleLane::submit(MonoTime now) {
-    const auto& cfg = *request_;
-    xlink_kernel_message_t message{};
-    message.source_generation = peer_.flow.source.generation;
-    message.target_generation = peer_.flow.destination.generation;
-    message.sequence = cfg.sequence + result_.locally_released;
-    message.data = cfg.payload.data();
-    message.size = uint16_t(cfg.payload.size());
-    uint16_t length{};
+xlink_status_t SampleLane::send(void* context, const xlink_canonical_record_t* record,
+                                uint64_t expires) noexcept {
+    auto& lane = *static_cast<SampleLane*>(context);
+    size_t length = XLINK_COMPACT_RECORD_SIZE;
     auto status =
-        xlink_transport_endpoint_encode(&peer_.endpoint, lane_.can_id, lane_.generation, &message,
-                                        0, now, encoded_.data(), encoded_.size(), &length);
+        lane.lane_.mode == XLINK_TRANSPORT_COMPACT
+            ? xlink_compact_encode(record->identity.sequence, record->payload, record->payload_size,
+                                   lane.encoded_.data(), lane.encoded_.size())
+            : xlink_canonical_encode(record, lane.encoded_.data(), lane.encoded_.size(), &length);
     if (status != XLINK_OK)
         return status;
-    xlink_transport_tx_record_t record{encoded_.data(),      length,  deadline_,
-                                       XLINK_TRANSPORT_COPY, release, this};
-    return xlink_transport_tx_submit(&tx_, 0, lane_.generation, &record);
+    xlink_transport_tx_record_t tx{lane.encoded_.data(), uint16_t(length), expires,
+                                   XLINK_TRANSPORT_COPY, release,          &lane};
+    return xlink_transport_tx_submit(&lane.tx_, 0, lane.lane_.generation, &tx);
+}
+xlink_status_t SampleLane::submit(MonoTime now) {
+    const auto& cfg = *request_;
+    peer_.now = now;
+    return xlink_publish_until(&peer_.runtime, cfg.flow, cfg.payload.data(),
+                               uint16_t(cfg.payload.size()), deadline_);
 }
 bool SampleLane::step(MonoTime now, size_t work_budget) {
     if (!request_ || !work_budget)

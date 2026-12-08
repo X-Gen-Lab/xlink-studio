@@ -120,7 +120,12 @@ void StreamSlot::collect() {
                        service_.source.domain,
                        3,
                        service_.attempts};
-            checked(xlink_stream_init(&stream_, &config_), "assemble stream");
+            const auto& local = config_.local;
+            runtime_.configure(
+                {config_.domain, local.node, local.generation}, [](void*) { return steady_us(); },
+                nullptr);
+            checked(runtime_.openStream(stream_, config_, service_.id),
+                    "assemble SDK Stream runtime");
             initialized_ = true;
             row_.state = "armed";
             if (receiver_)
@@ -192,16 +197,16 @@ xlink_status_t StreamSlot::finish(void* ctx, uint32_t total) noexcept try {
 } catch (...) {
     return XLINK_IO;
 }
-void StreamSlot::advance(const xlink_stream_progress_t& p, MonoTime now) {
+void StreamSlot::advance(const xlink_stream_progress_t& p) {
     if (cancelled_) {
         if (p.phase != XLINK_STREAM_STOPPED && p.phase != XLINK_STREAM_FINISHED)
-            xlink_stream_cancel(&stream_, now);
+            xlink_runtime_stream_cancel(&runtime_.value, service_.id);
         return;
     }
     if (!receiver_ && p.phase == XLINK_STREAM_IDLE) {
         if (row_.paused)
             return;
-        checked(xlink_stream_open(&stream_, now), "open stream");
+        checked(xlink_runtime_stream_open(&runtime_.value, service_.id), "open stream");
         return;
     }
     if (p.phase != XLINK_STREAM_ACTIVE)
@@ -209,13 +214,13 @@ void StreamSlot::advance(const xlink_stream_progress_t& p, MonoTime now) {
     if (receiver_) {
         uint32_t ceiling = p.next + std::min(service_.window, row_.total - p.next);
         if (auto_credit_ && !row_.paused && ceiling > p.limit)
-            xlink_stream_grant(&stream_, ceiling, now);
+            xlink_runtime_stream_grant(&runtime_.value, service_.id, ceiling);
         return;
     }
     if (row_.paused || job_.valid() || p.next != row_.locally_queued)
         return;
     if (p.next == row_.total) {
-        xlink_stream_finish(&stream_, now);
+        xlink_runtime_stream_finish(&runtime_.value, service_.id);
         return;
     }
     if (read_buffer_.empty()) {
@@ -229,7 +234,8 @@ void StreamSlot::advance(const xlink_stream_progress_t& p, MonoTime now) {
     uint32_t bytes = read_buffer_.size();
     if (p.limit > p.next)
         bytes = std::min(bytes, p.limit - p.next);
-    auto rc = xlink_stream_write(&stream_, read_buffer_.data(), uint16_t(bytes), now);
+    auto rc = xlink_runtime_stream_write(&runtime_.value, service_.id, read_buffer_.data(),
+                                         uint16_t(bytes));
     if (rc == XLINK_OK) {
         row_.locally_queued = p.next + bytes;
         read_buffer_.clear();
@@ -265,29 +271,30 @@ void StreamSlot::update(const xlink_stream_progress_t& p, MonoTime now) {
     }
     // A pending append may still advance the durable prefix after cancellation.
     // Publish the terminal journal before making the slot available for reuse.
-    if ((journaled_ || storage_failed_) && !job_.valid() &&
-        xlink_stream_deinit(&stream_, now) == XLINK_OK)
+    if ((journaled_ || storage_failed_) && !job_.valid() && now > terminal_at_ + service_.hold_us) {
+        checked(xlink_deinit(&runtime_.value), "retire SDK Stream runtime");
         initialized_ = false;
+    }
 }
 void StreamSlot::step(bool bound) {
     collect();
     if (!initialized_)
         return;
     xlink_stream_progress_t p{};
-    xlink_stream_progress(&stream_, &p);
+    xlink_runtime_stream_progress(&runtime_.value, service_.id, &p);
     auto now = steady_us();
     if (bound || cancelled_)
-        advance(p, now);
-    xlink_stream_step(&stream_, now);
-    xlink_stream_progress(&stream_, &p);
+        advance(p);
+    size_t worked{};
+    checked(xlink_step(&runtime_.value, 1, &worked), "advance SDK Stream runtime");
+    xlink_runtime_stream_progress(&runtime_.value, service_.id, &p);
     update(p, now);
 }
 std::optional<MonoTime> StreamSlot::nextWake() const {
     if (!initialized_)
         return {};
-    auto now = steady_us();
     uint64_t at{};
-    if (xlink_stream_next(&stream_, now, &at))
+    if (xlink_next_deadline(&runtime_.value, &at) == XLINK_OK)
         return at;
     if (terminal_ && !job_.valid())
         return terminal_at_ + service_.hold_us + 1;
@@ -297,7 +304,7 @@ xlink_status_t StreamSlot::accept(const xlink_canonical_record_t* r, MonoTime no
                                   RecordRef record) {
     if (!initialized_ || storage_failed_)
         return XLINK_DENIED;
-    auto rc = xlink_stream_accept(&stream_, r, now);
+    auto rc = xlink_ingress(&runtime_.value, r, now, nullptr);
     if (!receiver_ && rc == XLINK_OK &&
         (r->code == XLINK_CANONICAL_STREAM_ACK || r->code == XLINK_CANONICAL_STREAM_FIN_ACK))
         row_.feedback_record = record;
@@ -308,7 +315,7 @@ void StreamSlot::cancel() {
         return;
     cancelled_ = true;
     if (initialized_)
-        xlink_stream_cancel(&stream_, steady_us());
+        xlink_runtime_stream_cancel(&runtime_.value, service_.id);
 }
 void StreamSlot::pause(bool paused) {
     if (!row_.transfer || terminal_)
@@ -318,7 +325,8 @@ void StreamSlot::pause(bool paused) {
 void StreamSlot::grant(uint32_t limit) {
     if (!initialized_)
         throw std::runtime_error("stream not assembled");
-    checked(xlink_stream_grant(&stream_, limit, steady_us()), "grant absolute stream credit");
+    checked(xlink_runtime_stream_grant(&runtime_.value, service_.id, limit),
+            "grant absolute stream credit");
 }
 void StreamSlot::shutdown() {
     cancel();
@@ -330,22 +338,22 @@ void StreamSlot::shutdown() {
     }
     if (initialized_) {
         auto now = steady_us();
-        xlink_stream_cancel(&stream_, now);
+        xlink_runtime_stream_cancel(&runtime_.value, service_.id);
         xlink_stream_progress_t p{};
-        xlink_stream_progress(&stream_, &p);
+        xlink_runtime_stream_progress(&runtime_.value, service_.id, &p);
         update(p, now);
         if (job_.valid()) {
             job_.wait();
             collect();
         }
-        now = steady_us();
-        if (initialized_)
-            initialized_ = xlink_stream_deinit(&stream_, now) != XLINK_OK;
         if (initialized_) {
             auto end = terminal_at_ + service_.hold_us + 1;
+            now = steady_us();
             if (end > now)
                 std::this_thread::sleep_for(std::chrono::microseconds(end - now));
-            initialized_ = xlink_stream_deinit(&stream_, steady_us()) != XLINK_OK;
+            // All queued storage work has completed and the terminal replay
+            // window has elapsed, so the runtime has no remaining borrows.
+            initialized_ = xlink_deinit(&runtime_.value) != XLINK_OK;
         }
     }
 }

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <deque>
 #include <limits>
-#include <xlink/network/can.h>
+#include <xlink/bindings/can/network.h>
 namespace studio {
 namespace {
 StationId station(Address a) {

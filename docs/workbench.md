@@ -26,7 +26,7 @@ Traffic 的过滤器支持按接口编号或链路名、域、节点、Flow、CA
 
 Network 的 Declared 显示声明路径及双向预算。Observed 从选中归档读取通道活动和原始记录号。Local runtime 列出该部署的本地会话。Deployment diff 将当前部署与编辑中的草稿比较。在拓扑上选择带代次的节点，打开 Traffic 后单击 Filter selected node，可按完整身份筛选。跨代次报文会被排除。Observed 的归档查询可使用当前光标的时间上界。
 
-Generate SDK 3 deployment 调用选定 SDK 源码中的官方配置工具，需要本机 Python、上游指定版本的 PyYAML 和 C11 编译器。生成物写入新目录。工作台可打开生成的 studio.json，已装配的协议版本仍为 2.3.0。
+Generate SDK 3 deployment 调用选定 SDK 源码中的官方配置工具，需要本机 Python、上游指定版本的 PyYAML 和 C11 编译器。生成物写入新目录。打开生成的 manifest.json 可查看完整声明、CAN 投影及官方资源报告。生成的投影在工程编辑器中只读，修改部署应编辑原始输入并重新生成。已装配的运行时版本为 3.0.0。
 
 ## 操作与证据记录
 

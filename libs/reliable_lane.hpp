@@ -1,7 +1,8 @@
 #pragma once
+#include "application_runtime.hpp"
 #include "stream_slot.hpp"
 #include "studio/services/transaction.hpp"
-#include <xlink/messaging/can.h>
+#include <xlink/bindings/can/messaging.h>
 #include <xlink/messaging/delivery.h>
 namespace studio {
 struct Transactions {
@@ -45,6 +46,7 @@ class ReliableLane {
     NodeIdentity local_;
     uint16_t request_size_, response_size_;
     xlink_delivery_t delivery_{};
+    mutable ApplicationRuntime runtime_;
     xlink_delivery_peer_t peer_{};
     xlink_delivery_binding_t binding_{};
     xlink_delivery_config_t config_{};

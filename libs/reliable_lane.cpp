@@ -108,11 +108,13 @@ ReliableLane::ReliableLane(const Deployment& d, const ReliableService& r, NodeId
     rx_cfg_ = {&rx_lane_, &rx_slot_, xlink_messaging_can_accept, &input_, r.interface, 1, 1};
     barrier_ = steady_us();
     ready_ = barrier_ + r.residence_us;
-    if (!stream_)
-        checked(xlink_delivery_init(&delivery_, &config_, barrier_),
-                "initialize reliable delivery");
     checked(xlink_transport_tx_init(&tx_, &tx_cfg_), "initialize reliable CAN TX");
     checked(xlink_transport_rx_init(&rx_, &rx_cfg_), "initialize reliable CAN RX");
+    if (!stream_) {
+        runtime_.configure(local_, clock, this);
+        checked(runtime_.openDelivery(delivery_, config_, service_.id, server_),
+                "initialize SDK delivery runtime");
+    }
 }
 ReliableLane::~ReliableLane() {
     if (bound_)
@@ -120,8 +122,8 @@ ReliableLane::~ReliableLane() {
     xlink_transport_rx_deinit(&rx_);
     if (stream_)
         stream_.reset();
-    else
-        xlink_delivery_close(&delivery_, steady_us());
+    else if (runtime_.value.config)
+        xlink_deinit(&runtime_.value);
     xlink_transport_tx_stop(&tx_, 0, service_.mapping);
     size_t done{};
     xlink_transport_tx_step(&tx_, 16, &done);
@@ -152,9 +154,9 @@ void ReliableLane::submit(OperationId id, Bytes payload, MonoTime deadline, std:
     row.response.reserve(response_size_);
     xlink_delivery_token_t token{};
     auto& admitted = book_.rows.emplace(id, std::move(row)).first->second;
-    auto result = xlink_delivery_submit(&delivery_, 0, admitted.request.data(),
-                                        uint16_t(admitted.request.size()), deadline,
-                                        admitted.admitted, &token);
+    auto send = service_.kind == "RPC" ? xlink_rpc_call : xlink_event_send;
+    auto result = send(&runtime_.value, service_.id, admitted.request.data(),
+                       uint16_t(admitted.request.size()), deadline, &token);
     if (result != XLINK_OK) {
         book_.rows.erase(id);
         checked(result, "admit transaction");
@@ -164,7 +166,7 @@ void ReliableLane::submit(OperationId id, Bytes payload, MonoTime deadline, std:
     book_.record(admitted);
 }
 void ReliableLane::cancel(const TransactionSnapshot& row) {
-    checked(xlink_delivery_cancel(&delivery_, {local_.generation, row.message}, steady_us()),
+    checked(xlink_cancel(&runtime_.value, local_.node, {local_.generation, row.message}),
             "cancel local transaction");
 }
 xlink_status_t ReliableLane::send(void* ctx, const xlink_canonical_record_t* r,
@@ -202,7 +204,7 @@ xlink_status_t ReliableLane::accept(void* ctx, const xlink_canonical_record_t* r
     if (!s.server_ && r->kind == XLINK_CANONICAL_RESPONSE && !r->code &&
         r->payload_size != s.response_size_)
         return XLINK_DENIED;
-    auto rc = xlink_delivery_ingress(&s.delivery_, r, now);
+    auto rc = xlink_ingress(&s.runtime_.value, r, now, nullptr);
     if (s.server_ && rc == XLINK_BUSY)
         ++s.history_busy_;
     if (s.server_ && rc == XLINK_DENIED)
@@ -317,8 +319,7 @@ void ReliableLane::feed(const Frame& f) {
         if (stream_)
             stream_->cancel();
         else
-            checked(xlink_delivery_close(&delivery_, steady_us()),
-                    "close exhausted reliable mapping");
+            checked(xlink_deinit(&runtime_.value), "close exhausted reliable mapping");
         xlink_transport_tx_stop(&tx_, 0, service_.mapping);
     }
     if (status != XLINK_OK && status != XLINK_BUSY)
@@ -340,11 +341,10 @@ void ReliableLane::step() {
     if (stream_)
         stream_->step(bound_);
     else
-        checked(xlink_delivery_step(&delivery_, steady_us(), 16, &done),
-                "advance reliable delivery");
+        checked(xlink_step(&runtime_.value, 16, &done), "advance reliable delivery");
     for (auto& [token, reply] : results_)
-        checked(xlink_delivery_resolve(&delivery_, token, reply.code, reply.payload.data(),
-                                       uint16_t(reply.payload.size()), steady_us()),
+        checked(xlink_rpc_reply(&runtime_.value, local_.node, token, reply.code,
+                                reply.payload.data(), uint16_t(reply.payload.size())),
                 "cache RPC result");
     results_.clear();
     if (blocked_ && waitingWritable() && port_.writable()) {
@@ -376,7 +376,7 @@ std::optional<MonoTime> ReliableLane::nextWake() const {
     if (stream_) {
         if (auto time = stream_->nextWake())
             add(*time);
-    } else if (xlink_delivery_next(&delivery_, now, &at) == XLINK_OK)
+    } else if (xlink_next_deadline(&runtime_.value, &at) == XLINK_OK)
         add(at);
     if (xlink_transport_tx_next(&tx_, now, &at))
         add(at);

@@ -1,4 +1,5 @@
 #pragma once
+#include "application_runtime.hpp"
 #include "studio/runtime/network.hpp"
 #include "studio/services/transaction.hpp"
 #include <xlink/messaging/delivery.h>
@@ -32,7 +33,9 @@ class RoutedEndpoint {
     Send send_;
     BusinessHandler handler_;
     uint32_t delay_;
-    uint64_t now_{}, ready_{};
+    mutable uint64_t now_{};
+    uint64_t ready_{};
+    mutable ApplicationRuntime runtime_;
     std::optional<xlink_delivery_token_t> work_, operation_;
     BusinessReply reply_;
     xlink_delivery_peer_t peer_{};

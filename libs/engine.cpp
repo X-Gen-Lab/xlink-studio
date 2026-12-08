@@ -4,7 +4,7 @@
 #include <xlink/bindings/can/frame.h>
 #include <xlink/codec/canonical.h>
 #include <xlink/codec/compact.h>
-#include <xlink/transport/rx.h>
+#include <xlink/bindings/can/rx.h>
 namespace studio {
 namespace {
 struct Span {
@@ -151,7 +151,7 @@ struct Decoder {
             }
             o.state = "segment";
             size_t worked{};
-            checked(xlink_kernel_step(&peer.kernel, 1, &worked), "step analysis kernel");
+            checked(xlink_step(&peer.runtime, 1, &worked), "step analysis runtime");
         } else {
             o.state = status_name(rc);
         }
